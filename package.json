@@ -1,0 +1,11 @@
+{
+  "name": "borrowqueen",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plans which instrument goes to which rehearsal, all the way to show night.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node dev-server.js"
+  }
+}
