@@ -1,135 +1,113 @@
-// Fixes are never guessed. Each candidate is applied to a copy of the club, the whole
-// plan is worked out again, and only changes that really close gaps are offered.
+// Fixes are never guessed. Each candidate is applied to a copy of the club, everything is
+// planned again, and only changes that really close gaps are offered.
 
 import { addMin, dayOf, fmtDay, fmtTime, fmtWhen, toMin } from './time.js';
-import { plan } from './planner.js';
-import { clashesOf, gapScore, gapsOf, reasonsFor } from './issues.js';
+import { plan, stillOut } from './planner.js';
+import { gapScore, gapsOf, reasonsFor } from './issues.js';
+import { counted } from './html.js';
 
-const EFFORT = { returned: 0, ask: 1, early: 2, move: 3 };
-const HALF_HOURS = [1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) => [n * 30, n * -30]);
-const DAYS = [1, 2, 3].flatMap((n) => [n * 1440, n * -1440]);
+const EFFORT = { back: 0, early: 1, move: 2, less: 3 };
+const SHIFTS = [
+  ...Array.from({ length: 12 }, (_, i) => (i + 1) * 30),
+  ...Array.from({ length: 7 }, (_, i) => (i + 1) * 1440),
+].flatMap((m) => [m, -m]);
 
-const change = (state, list, id, patch) => ({
+export const patchBooking = (state, id, patch) => ({
   ...state,
-  [list]: state[list].map((x) => (x.id === id ? { ...x, ...patch } : x)),
+  bookings: state.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)),
 });
 
-export function moveSession(state, session, minutes) {
-  return change(state, 'sessions', session.id, {
-    start: addMin(session.start, minutes),
-    end: addMin(session.end, minutes),
-  });
+export const linesText = (lines) => lines.map((l) => counted(l.count, l.kind)).join(' and ');
+
+function reasonable(start, end, now) {
+  const inHours = (t) => t.slice(11) >= '08:00' && t.slice(11) <= '23:00';
+  return toMin(start) > toMin(now) && inHours(start) && inHours(end);
 }
 
-function reasonable(session, minutes, now) {
-  const start = addMin(session.start, minutes);
-  const end = addMin(session.end, minutes);
-  return (
-    toMin(start) > toMin(now) &&
-    start.slice(11) >= '09:00' &&
-    dayOf(end) === dayOf(start) &&
-    end.slice(11) <= '23:00'
-  );
-}
-
-function moves(state, session, now) {
-  if (session.kind === 'show') return [];
-  const show = state.sessions.find((s) => s.kind === 'show' && toMin(s.start) > toMin(session.start));
-  return [...HALF_HOURS, ...DAYS]
-    .filter((m) => reasonable(session, m, now))
-    .filter((m) => !show || toMin(session.end) + m <= toMin(show.start))
-    .map((minutes) => {
-      const start = addMin(session.start, minutes);
-      const sameDay = dayOf(start) === dayOf(session.start);
-      return {
-        kind: 'move',
-        size: Math.abs(minutes),
-        sessionId: session.id,
-        title: `Move ${session.title} to ${sameDay ? fmtTime(start) : fmtWhen(start)}`,
-        message: `Hi everyone, could we move ${session.title} from ${fmtWhen(session.start)} to ${fmtWhen(start)}? That way every instrument is free.`,
-        next: moveSession(state, session, minutes),
-      };
-    });
-}
-
-/** Up to three changes that close gaps in one session, the most useful first. */
-export function fixesFor(state, sessionId, now, limit = 3) {
+/** Up to three changes that close gaps in one booking, the most useful first. */
+export function fixesFor(state, bookingId, now, limit = 3) {
   const before = plan(state, now);
-  const slots = gapsOf(before).filter((s) => s.session.id === sessionId);
-  if (!slots.length) return [];
-  const session = slots[0].session;
-  const clashCount = clashesOf(state, now).length;
-  const seen = new Set();
-  const candidates = [];
-  const rivals = new Set();
+  const gaps = gapsOf(before).filter((s) => s.booking.id === bookingId);
+  if (!gaps.length) return [];
+  const { booking } = gaps[0];
+  const kinds = [...new Set(gaps.map((g) => g.kind))];
+  const startScore = gapScore(before);
+  const nameOf = (id) => state.items.find((i) => i.id === id)?.name;
 
-  for (const slot of slots) {
-    for (const { gear, code, hold, session: rival } of reasonsFor(state, before, slot, now)) {
-      if (rival && rival.kind !== 'show' && !rival.packed) rivals.add(rival);
-      if (seen.has(gear.id)) continue;
-      if (code === 'ask') {
-        seen.add(gear.id);
-        candidates.push({
-          kind: 'ask',
-          size: 0,
-          title: `Ask ${gear.owner} to lend ${gear.name}`,
-          confirm: `${gear.owner} said yes`,
-          message: `Hi ${gear.owner}, could we borrow ${gear.name} for ${session.title}? It is ${fmtWhen(session.start)} to ${fmtTime(session.end)} at ${session.place}, and ${slot.players.join(' and ')} would play it.`,
-          next: { ...state, loans: [...state.loans, { gearId: gear.id, sessionId }] },
+  const test = (fix) => {
+    const after = plan(fix.next, now);
+    const score = gapScore(after);
+    if (score >= startScore) return [];
+    const left = gapsOf(after);
+    return [{
+      ...fix,
+      score,
+      closes: gapsOf(before).length - left.length,
+      leavesHere: left.filter((s) => s.booking.id === bookingId).length,
+    }];
+  };
+
+  const loans = [];
+  const seen = new Set();
+  for (const kind of kinds) {
+    for (const { code, booking: loan } of reasonsFor(state, booking, kind, now)) {
+      if (!loan || seen.has(loan.id)) continue;
+      const items = stillOut(loan).filter((id) => state.items.find((i) => i.id === id)?.kind === kind);
+      const names = items.map(nameOf).join(' and ');
+      if (code === 'late') {
+        seen.add(loan.id);
+        loans.push({
+          kind: 'back', size: 0, confirm: 'It is back',
+          title: `Get ${names} back from ${loan.who}`,
+          message: `Hi ${loan.who}, ${names} was due back ${fmtWhen(loan.end)}. Could you return it before ${fmtWhen(booking.start)}? ${booking.who} has it booked next.`,
+          next: takeBack(state, loan.id, items, now),
         });
-      }
-      if (code === 'overdue') {
-        seen.add(gear.id);
-        candidates.push({
-          kind: 'returned',
-          size: 0,
-          title: `Get ${gear.name} back from ${hold.who}`,
-          confirm: 'It is back',
-          message: `Hi ${hold.who}, ${gear.name} was due back ${fmtWhen(hold.end)}. Could you bring it back before ${fmtWhen(session.start)}? ${slot.players.join(' and ')} need it for ${session.title}.`,
-          next: change(state, 'holds', hold.id, { returned: true }),
-        });
-      }
-      if (code === 'held' && toMin(hold.start) < toMin(session.start)) {
-        seen.add(gear.id);
-        candidates.push({
-          kind: 'early',
-          size: 0,
-          title: `Ask ${hold.who} to bring ${gear.name} back by ${fmtWhen(session.start)}`,
-          confirm: `${hold.who} said yes`,
-          message: `Hi ${hold.who}, could you bring ${gear.name} back by ${fmtWhen(session.start)} instead of ${fmtDay(hold.end)}? ${slot.players.join(' and ')} need it for ${session.title}.`,
-          next: change(state, 'holds', hold.id, { end: session.start }),
+      } else if (code === 'out' && toMin(booking.start) > toMin(now)) {
+        seen.add(loan.id);
+        loans.push({
+          kind: 'early', size: 0, confirm: `${loan.who} said yes`,
+          title: `Ask ${loan.who} to return ${names} by ${fmtWhen(booking.start)}`,
+          message: `Hi ${loan.who}, could you return ${names} by ${fmtWhen(booking.start)} instead of ${fmtWhen(loan.end)}? ${booking.who} needs it then.`,
+          next: patchBooking(state, loan.id, { end: booking.start }),
         });
       }
     }
   }
 
-  const startScore = gapScore(before);
-  const quick = (fix) => {
-    const score = gapScore(plan(fix.next, now, { gapsOnly: true }));
-    return score < startScore && clashesOf(fix.next, now).length <= clashCount ? { ...fix, score } : null;
-  };
-  const inFull = (fix) => {
-    const after = plan(fix.next, now);
-    const score = gapScore(after);
-    if (score >= startScore) return null;
-    const left = gapsOf(after);
-    return {
-      ...fix,
-      score,
-      closes: gapsOf(before).length - left.length,
-      leavesHere: left.filter((s) => s.session.id === sessionId).length,
-    };
-  };
+  const moves = SHIFTS.map((m) => ({ m, start: addMin(booking.start, m), end: addMin(booking.end, m) }))
+    .filter(({ start, end }) => reasonable(start, end, now))
+    .map(({ m, start, end }) => ({
+      kind: 'move', size: Math.abs(m), confirm: 'Move it',
+      title: `Move the booking to ${dayOf(start) === dayOf(booking.start) ? fmtTime(start) : fmtWhen(start)}`,
+      message: `Hi ${booking.who}, we are short of ${kinds.join(' and ').toLowerCase()} on ${fmtDay(booking.start)}. Could you take it from ${fmtWhen(start)} to ${fmtWhen(end)} instead?`,
+      next: patchBooking(state, booking.id, { start, end }),
+    }))
+    .flatMap(test)
+    .sort((a, b) => a.score - b.score || a.size - b.size)
+    .slice(0, 1);
 
-  const good = candidates.map(quick).filter(Boolean);
-  // One move per session is enough: the one that closes most, then the smallest shift.
-  for (const s of [session, ...rivals]) {
-    const [best] = moves(state, s, now).map(quick).filter(Boolean).sort((a, b) => a.score - b.score || a.size - b.size);
-    if (best) good.push(best);
-  }
-  return good
-    .sort((a, b) => a.score - b.score || EFFORT[a.kind] - EFFORT[b.kind] || a.size - b.size)
-    .slice(0, limit)
-    .map(inFull)
-    .filter(Boolean);
+  const lines = booking.lines
+    .map((l) => ({ ...l, count: l.count - gaps.filter((g) => g.kind === l.kind).length }))
+    .filter((l) => l.count > 0);
+  const less = lines.length
+    ? test({
+        kind: 'less', size: 0, confirm: `${booking.who} agrees`,
+        title: `Lend ${linesText(lines)} instead`,
+        message: `Hi ${booking.who}, we can give you ${linesText(lines)} from ${fmtWhen(booking.start)}, not ${linesText(booking.lines)}. Is that enough?`,
+        next: patchBooking(state, booking.id, { lines }),
+      })
+    : [];
+
+  return [...loans.flatMap(test), ...moves, ...less]
+    .sort((a, b) => a.score - b.score || EFFORT[a.kind] - EFFORT[b.kind])
+    .slice(0, limit);
+}
+
+/** Take items back. The loan is over once the last one is in. */
+export function takeBack(state, bookingId, itemIds, now, places = {}) {
+  const loan = state.bookings.find((b) => b.id === bookingId);
+  const back = [...new Set([...loan.back, ...itemIds])];
+  const done = loan.given.every((id) => back.includes(id));
+  const next = patchBooking(state, bookingId, { back, ...(done && { status: 'returned', returnedAt: now }) });
+  return { ...next, items: next.items.map((i) => (itemIds.includes(i.id) ? { ...i, place: places[i.id] ?? i.home } : i)) };
 }

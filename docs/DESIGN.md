@@ -2,50 +2,49 @@
 
 ## The problem
 
-A student band club shares a few instruments between several teams. Before a show,
-borrowing goes up sharply, everyone books in a group chat, and nobody can see who has
-what. A rehearsal gets booked, and then there is no bass in the room.
+A student club owns things that everyone uses: cameras, tents, speakers, guitars. Borrowing is
+arranged in a group chat, so nobody can see at a glance who has what or when it comes back. A
+spreadsheet helps the person who runs it, but not the people who want to borrow. Things come back
+late, or get left somewhere, and the next person finds out too late.
+
+The first version planned instruments for a band's rehearsals. It was narrowed too far: the same
+trouble happens with anything a club shares. This version lends any item, and keeps the part that
+worked, a planner that sees trouble coming and tests its own fixes.
 
 ## What the app answers
 
-1. Will every rehearsal, and the show, have the instruments its songs need?
-2. If not, which one is missing, why, and what is the smallest change that fixes it?
-3. What do I carry, who do I get it from, and who has it next?
+1. What is free at the time I want it?
+2. Who has each item now, and who has it next?
+3. If something is late or broken, which bookings does it hurt, and what fixes that?
 
 ## Data
 
 | Thing   | Fields |
 | ------- | ------ |
-| Gear    | name, type, owner (empty means the club), lend (`yes`, `ask`, `no`), home |
-| Song    | title, team, parts: which player needs which type |
-| Session | rehearsal or show, start, end, place, songs |
-| Hold    | someone keeps an item from one time to another |
-| Loan    | an owner said yes to lending an item for one session |
-| Check   | an item was seen again after a session |
+| Item    | name, kind, home, place (where it was last left), state (`ok` or `repair`) |
+| Booking | who, purpose, start, end, lines (kind and count), status, given items, returned items |
 
-A session never lists instruments. They follow from its songs, so changing a song
-updates every rehearsal that plays it.
+A booking goes `asked` → `approved` → `out` → `returned`, or ends as `declined`.
 
 ## Rules
 
-1. **Songs in one session are played one after another.** A session needs as many
-   guitars as its busiest song, not one for every guitarist.
-2. **One item, one place.** An item can go to two sessions only if the first one ends
-   before the second starts, plus travel time when the places differ.
-3. **A held item is out**, unless the person who holds it plays in that session and brings it.
-4. **An overdue item is not counted on** until someone says it is back.
-5. **Someone's own instrument** is used by its owner. Others get it only if the owner
-   lends it freely, or said yes for that session.
-6. **Fewest gaps wins.** A gap on show night counts as ten rehearsal gaps. Ties go to the
-   plan that borrows less from people, then to the one with fewer handovers.
+1. **People book a kind, not an item.** You ask for two tents. Which two is decided when they are
+   handed out. That way a late or broken tent hurts nobody while another one is free.
+2. **One item, one place.** An item goes to two bookings only if the first ends before the second starts.
+3. **A late item is not counted on** until someone says it is back.
+4. **An item in repair is not counted on** either.
+5. **You can only ask for what is free.** The app counts requests that are still waiting, too.
+6. **Fewest gaps wins** when there is not enough. An approved booking counts as ten requests.
+   Ties go to the plan that leaves at least an hour between two loans of the same item.
 
 ## Screens
 
-- **Board**: every item against every session, then the gaps with their fixes.
-- **Rehearsals**: what each session needs, who brings it, and the check afterwards.
-- **My list**: one person's pick-ups and handovers.
-- **Songs** and **Gear**: the two lists that everything is worked out from.
+- **Board**: every item against the next ten days, with what is short and how to fix it.
+- **Borrow**: choose a time, see what is free, ask for it.
+- **Desk**: answer requests, hand out, take back.
+- **My loans**: one person's requests, pick-ups and returns.
+- **Items**: everything the club owns.
 
-## Not in the first version
+## Not in this version
 
-Live sync between phones. A plan is shared as a link that holds a read-only copy.
+Live sync between phones. A club lives in one browser, and a plan is shared as a read-only link.

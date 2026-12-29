@@ -1,65 +1,45 @@
 // Keeps the club in this browser, with undo, and packs it into a link for sharing.
 
-import { freezePast } from './planner.js';
-import { localNow, toMin } from './time.js';
+import { toMin } from './time.js';
 
-const KEY = 'borrowqueen.club.v1';
-const LIMITS = { gear: 200, songs: 200, sessions: 200, holds: 500, loans: 500 };
-
+export const KEY = 'borrowqueen.club.v2';
 const text = (v, max = 80) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const isTime = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v) && Number.isFinite(toMin(v));
-const rows = (v, name) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, LIMITS[name]) : []);
+const rows = (v, max) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, max) : []);
+const whole = (v, min, max, other) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : other);
+const STATUS = ['asked', 'approved', 'out', 'returned', 'declined'];
 
 /** Accept only the shape we know. Saved data and shared links both come through here. */
 export function clean(raw) {
-  if (!raw || typeof raw !== 'object' || raw.version !== 1) return null;
-  const ids = (v) => (Array.isArray(v) ? v.map((x) => text(x)).filter(Boolean) : []);
-  const spans = (list) => list.filter((x) => isTime(x.start) && isTime(x.end) && toMin(x.start) < toMin(x.end));
-  const travel = Number(raw.travelMin);
-  const checks = {};
-  for (const [sid, items] of Object.entries(raw.checks || {})) {
-    if (items && typeof items === 'object') checks[sid] = Object.fromEntries(Object.keys(items).filter((k) => items[k] === true).map((k) => [k, true]));
-  }
+  if (!raw || typeof raw !== 'object' || raw.version !== 2) return null;
+  const items = rows(raw.items, 500)
+    .map((i) => ({
+      id: text(i.id), name: text(i.name), kind: text(i.kind), home: text(i.home), place: text(i.place),
+      state: i.state === 'repair' ? 'repair' : 'ok',
+    }))
+    .filter((i) => i.id && i.name && i.kind);
+  const known = new Set(items.map((i) => i.id));
+  const ids = (v) => (Array.isArray(v) ? v.filter((x) => known.has(x)) : []);
   return {
-    version: 1,
-    name: text(raw.name) || 'My band club',
+    version: 2,
+    name: text(raw.name) || 'My club',
     sample: raw.sample === true,
-    travelMin: Number.isFinite(travel) ? Math.min(240, Math.max(0, Math.round(travel))) : 30,
-    gear: rows(raw.gear, 'gear')
-      .map((g) => ({
-        id: text(g.id), name: text(g.name), type: text(g.type), owner: text(g.owner),
-        lend: ['yes', 'ask', 'no'].includes(g.lend) ? g.lend : 'yes', home: text(g.home),
+    maxDays: whole(raw.maxDays ?? 14, 1, 90, 14),
+    items,
+    bookings: rows(raw.bookings, 1000)
+      .filter((b) => isTime(b.start) && isTime(b.end) && toMin(b.start) < toMin(b.end) && STATUS.includes(b.status))
+      .map((b) => ({
+        id: text(b.id), who: text(b.who), purpose: text(b.purpose, 200), start: b.start, end: b.end, status: b.status,
+        given: ids(b.given), back: ids(b.back),
+        lines: rows(b.lines, 30).map((l) => ({ kind: text(l.kind), count: whole(l.count, 0, 99, 0) })).filter((l) => l.kind && l.count),
+        ...(isTime(b.returnedAt) && { returnedAt: b.returnedAt }),
       }))
-      .filter((g) => g.id && g.name && g.type),
-    songs: rows(raw.songs, 'songs')
-      .map((s) => ({
-        id: text(s.id), title: text(s.title), team: text(s.team),
-        parts: (Array.isArray(s.parts) ? s.parts : []).slice(0, 40)
-          .map((p) => ({ player: text(p?.player), type: text(p?.type) }))
-          .filter((p) => p.player && p.type),
-      }))
-      .filter((s) => s.id && s.title),
-    sessions: spans(rows(raw.sessions, 'sessions'))
-      .map((s) => ({
-        id: text(s.id), kind: s.kind === 'show' ? 'show' : 'rehearsal', title: text(s.title) || 'Rehearsal',
-        start: s.start, end: s.end, place: text(s.place), songIds: ids(s.songIds),
-        ...(Array.isArray(s.packed) && {
-          packed: s.packed
-            .map((p) => ({ type: text(p?.type), players: ids(p?.players), gearId: text(p?.gearId) || null }))
-            .filter((p) => p.type && p.players.length),
-        }),
-      }))
-      .filter((s) => s.id),
-    holds: spans(rows(raw.holds, 'holds'))
-      .map((h) => ({ id: text(h.id), gearId: text(h.gearId), who: text(h.who), start: h.start, end: h.end, returned: h.returned === true }))
-      .filter((h) => h.id && h.gearId && h.who),
-    loans: rows(raw.loans, 'loans').map((l) => ({ gearId: text(l.gearId), sessionId: text(l.sessionId) })),
-    checks,
+      .filter((b) => b.id && b.who),
   };
 }
 
-export function createStore(first, storage = null, clock = localNow) {
-  let state = freezePast(first, clock());
+export function createStore(first, storage = null) {
+  let state = first;
   let past = [];
   const listeners = [];
   const save = () => {
@@ -72,7 +52,7 @@ export function createStore(first, storage = null, clock = localNow) {
     subscribe: (f) => listeners.push(f),
     commit(next) {
       past = [...past.slice(-49), state];
-      state = freezePast(next, clock());
+      state = next;
       save();
       tell();
     },
