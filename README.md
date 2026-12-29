@@ -76,8 +76,8 @@ the search limit, and the board says so when that happens.
 ## Earlier work
 
 The idea grew out of BorrowKing, a private lending app that I made earlier with a teammate. It had item
-lending with QR codes, bookings and approvals before the event started. BorrowQueen shares no code or
-design with it. Everything in this repository was written during the event: the planner, the fixes, the
+lending with QR codes, bookings and approvals before the event started. BorrowQueen was
+started from an empty folder, without copying code from it. Everything in this repository was written during the event: the planner, the fixes, the
 board, the personal list and the tests.
 
 ## How AI was used
