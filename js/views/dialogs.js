@@ -1,11 +1,13 @@
 // Forms. Each one returns markup and a `read` function that turns the form into a new club,
-// or into a message that says what to correct.
+// or into a message that says what to correct. Online, the club may have changed since the form
+// was opened. `read` then runs on the newest club, and throws when the form no longer fits it.
 
 import { html } from '../html.js';
 import { dayOf, fmtTime, fmtWhen, toMin } from '../time.js';
 import { isLate, plan, stillOut } from '../planner.js';
 import { linesText, patchBooking, takeBack } from '../fixes.js';
 import { newId } from '../store.js';
+import { qrPath } from '../qr.js';
 import { button, kindsOf, tape } from './parts.js';
 import { peopleOf } from './pages.js';
 
@@ -27,6 +29,7 @@ const frame = (title, body, { save = 'Save', remove = null, removeLabel = 'Delet
 
 function editItem(state, now, { id }) {
   const old = state.items.find((i) => i.id === id);
+  if (id && !old) throw new Error('busy');
   const last = state.items.at(-1);
   const i = old || { name: '', kind: '', home: last?.home || 'Club room', state: 'ok' };
   const isOut = state.bookings.some((b) => stillOut(b).includes(id));
@@ -105,9 +108,12 @@ function handOut(state, now, { id }) {
       ${rows.map((r, i) => html`<label>${r.kind} <select name="i${i}"><option value="">Not handed out</option>
         ${r.list.map((x) => html`<option value="${x.id}" ${x === r.pick && 'selected'}>${x.name}${x.place && x.place !== x.home ? ` (at ${x.place})` : ''}</option>`)}</select></label>`)}`, { save: 'Hand out' }),
     read(form) {
-      const given = rows.map((_, i) => val(form, 'i' + i)).filter(Boolean);
+      if (b.status !== 'approved') throw new Error('busy');
+      const given = [...form].filter(([name]) => /^i\d+$/.test(name)).map(([, x]) => x).filter(Boolean);
       if (!given.length) return 'Choose at least one item.';
       if (new Set(given).size !== given.length) return 'The same item is chosen twice.';
+      const taken = given.find((g) => gone.has(g) || state.items.find((i) => i.id === g)?.state !== 'ok');
+      if (taken) return `${state.items.find((i) => i.id === taken)?.name || 'That item'} cannot be lent any more. Choose another.`;
       const lines = kindsOf(state).map((kind) => ({ kind, count: given.filter((g) => state.items.find((i) => i.id === g).kind === kind).length })).filter((l) => l.count);
       const start = toMin(b.start) > toMin(now) ? now : b.start;
       return patchBooking(state, id, { status: 'out', given, back: [], lines, start });
@@ -126,19 +132,22 @@ function takeBackForm(state, now, { id }) {
       <p class="note">Untick anything that is not back yet.</p>
       ${options('homes', state.items.flatMap((x) => [x.home, x.place]))}`, { save: 'Take back' }),
     read(form) {
-      const ids = form.getAll('back');
-      if (!ids.length) return 'Tick at least one item.';
+      if (!form.getAll('back').length) return 'Tick at least one item.';
+      const ids = form.getAll('back').filter((x) => stillOut(b).includes(x));
+      if (!ids.length) throw new Error('busy');
       return takeBack(state, id, ids, now, Object.fromEntries(ids.map((x) => [x, val(form, 'place-' + x)])));
     },
   };
 }
 
-function editClub(state) {
+function editClub(state, now, { live }) {
   return {
     markup: frame('Club settings', html`
       <label>Club name <input name="name" value="${state.name}" maxlength="80"></label>
       <label>Longest loan, in days <input type="number" name="max" min="1" max="90" value="${state.maxDays}"></label>
-      <div class="row">${button('Start an empty club', 'start-empty')}${button('Load the sample club', 'start-sample')}</div>`),
+      <div class="row">${live
+        ? button('Delete the online club', 'delete-club', {}, 'danger')
+        : [button('Start an empty club', 'start-empty'), button('Load the sample club', 'start-sample')]}</div>`),
     read(form) {
       const maxDays = Math.round(Number(form.get('max')));
       if (!(maxDays >= 1 && maxDays <= 90)) return 'Use 1 to 90 days.';
@@ -146,6 +155,13 @@ function editClub(state) {
     },
   };
 }
+
+const deleteClub = (state) => ({
+  markup: html`<form method="dialog"><h2 id="dialog-title">Delete ${state.name} for everyone?</h2>
+    <p>Every item, booking and name in it is removed from the server. All links stop working. This cannot be undone.</p>
+    <div class="row foot">${button('Delete for everyone', 'delete-for-everyone', {}, 'danger first')}${button('Keep it', 'close-dialog', {}, 'main')}</div></form>`,
+  read: () => state,
+});
 
 /** The state of the club as a chat message, because that is where the club already talks. */
 export function asMessage(state, now) {
@@ -160,17 +176,41 @@ export function asMessage(state, now) {
   return lines.join('\n');
 }
 
-function share(state, now, { link }) {
+const chatMessage = (state, now, look = '') => html`
+  <label>Message for the group chat <textarea id="share-text" rows="7" readonly>${asMessage(state, now)}</textarea></label>
+  <div class="row foot">${button('Copy message', 'copy-field', { from: 'share-text' }, look)}${button('Close', 'close-dialog')}</div>`;
+
+function share(state, now, { link, canGoLive }) {
   return {
     markup: html`<form method="dialog">
       <h2 id="dialog-title">Share who has what</h2>
-      ${link
-        ? html`<label>Link to a read-only copy <input id="share-link" readonly value="${link}"></label>
-          <p class="note">Everything is inside the link, so nothing is uploaded. Anyone who has the link can read the names in it. Send a new link after something changes.</p>
-          <div class="row">${button('Copy link', 'copy-field', { from: 'share-link' }, 'main')}</div>`
-        : html`<p class="note">Links work once the app is on its own web address. The message below works anywhere.</p>`}
-      <label>Message for the group chat <textarea id="share-text" rows="9" readonly>${asMessage(state, now)}</textarea></label>
-      <div class="row foot">${button('Copy message', 'copy-field', { from: 'share-text' }, link ? '' : 'main')}${button('Close', 'close-dialog')}</div>
+      ${canGoLive && html`<p>Put the club online, and everyone can ask from their own phone and see the answer at once.</p>
+        <p class="note">The club and the names in it are then kept on the app's server. Only people with a link can open it.</p>
+        <div class="row">${button('Put it online', 'go-online', {}, 'main')}</div>`}
+      ${link && html`<label>Or send a read-only copy <input id="share-link" readonly value="${link}"></label>
+          <p class="note">A copy holds everything inside the link and does not change later.</p>
+          <div class="row">${button('Copy link', 'copy-field', { from: 'share-link' }, canGoLive ? '' : 'main')}</div>`}
+      ${!link && html`<p class="note">Links and online clubs work once the app is on its own web address. The message below works anywhere.</p>`}
+      ${chatMessage(state, now, link ? '' : 'main')}
+    </form>`,
+    read: () => state,
+  };
+}
+
+function shareLive(state, now, { members, desk }) {
+  const code = qrPath(members);
+  return {
+    markup: html`<form method="dialog">
+      <h2 id="dialog-title">Invite people to ${state.name}</h2>
+      ${code && html`<svg class="qr" viewBox="0 0 ${code.size} ${code.size}" role="img" aria-label="QR code with the members' link"><path d="${code.d}"/></svg>`}
+      <label>Link for members <input id="member-link" readonly value="${members}"></label>
+      <p class="note">Anyone with it can see the club, with its names, and ask for things.</p>
+      <div class="row">${button('Copy link', 'copy-field', { from: 'member-link' }, 'main')}</div>
+      ${desk && html`<label>Link for the desk <input id="desk-link" readonly value="${desk}"></label>
+        <p class="note">Anyone with it can approve, change and delete everything. Give it only to people who run the club, and keep it: it is the only way back in.</p>
+        <div class="row">${button('Copy desk link', 'copy-field', { from: 'desk-link' })}</div>`}
+      ${chatMessage(state, now)}
+      <div class="row">${button('Leave this club on this device', 'leave', {}, 'link')}</div>
     </form>`,
     read: () => state,
   };
@@ -185,7 +225,7 @@ const copyByHand = (state, now, { text }) => ({
 
 export const DIALOGS = {
   'edit-item': editItem, 'edit-booking': editBooking, 'hand-out': handOut, 'take-back': takeBackForm,
-  'edit-club': editClub, share, 'copy-by-hand': copyByHand,
+  'edit-club': editClub, 'delete-club': deleteClub, share, 'share-live': shareLive, 'copy-by-hand': copyByHand,
 };
 
 export const sharedNote = (state) => html`
@@ -193,3 +233,6 @@ export const sharedNote = (state) => html`
 
 export const sampleNote = () => html`
   <p class="banner"><span>You are looking at a sample club. The names are made up, and you can change anything.</span> ${button('Start my own', 'start-empty')}</p>`;
+
+export const goneNote = () => html`
+  <p class="banner"><span>This online club was deleted.</span> ${button('Back to the club in this browser', 'leave')}</p>`;

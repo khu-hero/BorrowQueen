@@ -17,7 +17,7 @@ export function badWindow(state, now, { start, end }) {
   return '';
 }
 
-export function borrow({ state, now, readonly, draft }) {
+export function borrow({ state, now, canAsk, draft }) {
   if (!state.items.length) return html`<div class="wrap">${empty('Nothing to borrow yet', 'The club has no items on its list.')}</div>`;
   const problem = badWindow(state, now, draft);
   const rows = kindsOf(state).map((kind) => {
@@ -40,12 +40,12 @@ export function borrow({ state, now, readonly, draft }) {
     <ul class="shelf">${rows.map((r) => html`<li class="${!r.free && 'none-free'}">
       <span class="tape ${tapeOf(state, r.kind)}">${r.kind}</span>
       <span>${problem ? `${r.all} in the club` : html`<b>${r.free} of ${r.all} free</b>`}${r.next && html`<br>Free from ${fmtWhen(r.next)} ${button('Use this time', 'use-time', { start: r.next }, 'link')}`}</span>
-      ${!readonly && html`<span class="stepper">
+      ${canAsk && html`<span class="stepper">
         <button type="button" id="less-${tapeOf(state, r.kind)}-${r.kind}" data-do="step" data-kind="${r.kind}" data-by="-1" aria-label="One ${r.kind.toLowerCase()} fewer" ${!r.want && 'disabled'}>−</button>
         <output aria-label="${r.kind}, chosen">${r.want}</output>
         <button type="button" id="more-${tapeOf(state, r.kind)}-${r.kind}" data-do="step" data-kind="${r.kind}" data-by="1" aria-label="One ${r.kind.toLowerCase()} more" ${r.want >= r.free && 'disabled'}>+</button></span>`}
     </li>`)}</ul>
-    ${!readonly && html`<form id="ask" class="ask" novalidate>
+    ${canAsk && html`<form id="ask" class="ask" novalidate>
       <h2>${lines.length ? `Ask for ${linesText(lines)}` : 'Choose at least one thing'}</h2>
       <div class="pair two">
         <label>Your name <input id="ask-who" name="who" value="${draft.who}" list="people" maxlength="80" autocomplete="name"></label>
@@ -61,7 +61,7 @@ export function borrow({ state, now, readonly, draft }) {
 const plannedItems = (view, b) => view.review.plan.slots.filter((s) => s.booking.id === b.id && !s.out);
 
 function bookingRow(view, b, actions, extra = '') {
-  const { state, readonly } = view;
+  const { state } = view;
   const planned = plannedItems(view, b);
   const lost = planned.filter((s) => !s.itemId).length;
   const items = (b.status === 'out' ? stillOut(b) : planned.map((s) => s.itemId)).map((id) => state.items.find((i) => i.id === id)).filter(Boolean);
@@ -69,7 +69,7 @@ function bookingRow(view, b, actions, extra = '') {
     <div><b>${b.who}</b>, ${linesText(b.lines)}${b.purpose && html`<br>${b.purpose}`}</div>
     <div><p class="when">${span(b)}</p>${items.length > 0 && html`<p class="tapes">${items.map((i) => tape(state, i))}</p>`}
       ${lost > 0 && html`<p class="late">${lost} short for this time</p>`}${extra}</div>
-    ${!readonly && html`<div class="row">${actions}</div>`}
+    ${actions && html`<div class="row">${actions}</div>`}
   </li>`;
 }
 
@@ -95,7 +95,8 @@ export function desk(view) {
 }
 
 export function mine(view) {
-  const { state, now, person, readonly } = view;
+  const { state, now, person, canAsk } = view;
+  const cancel = (b) => view.canCancel(b) && button('Cancel it', 'cancel', { id: b.id });
   const people = peopleOf(state);
   const all = state.bookings.filter((b) => b.who === person).sort((a, b) => toMin(a.start) - toMin(b.start));
   const with_ = all.filter((b) => b.status === 'out');
@@ -113,9 +114,9 @@ export function mine(view) {
       <div><p class="tapes">${stillOut(b).map((id) => tape(state, state.items.find((i) => i.id === id)))}</p></div>
       <div>${isLate(b, now) ? html`<p class="late">This was due back ${fmtWhen(b.end)}</p>` : html`<p class="when">Bring it back by ${fmtWhen(b.end)}</p>`}
       <p>To ${[...new Set(stillOut(b).map((id) => state.items.find((i) => i.id === id)?.home).filter(Boolean))].join(' and ') || 'the club'}</p></div></li>`)}</ul>`}
-    ${next.length > 0 && html`<h2>Ready for you</h2><ul class="desk">${next.map((b) => bookingRow(view, b, button('Cancel it', 'cancel', { id: b.id }), homes(b) && html`<p>Pick up at ${homes(b)}</p>`))}</ul>`}
-    ${asked.length > 0 && html`<h2>Waiting for an answer</h2><ul class="desk">${asked.map((b) => bookingRow(view, b, button('Cancel it', 'cancel', { id: b.id })))}</ul>`}
-    ${no.length > 0 && html`<h2>Not this time</h2><ul class="desk">${no.map((b) => html`<li><div>${linesText(b.lines)}</div><div>${span(b)}</div>${!readonly && html`<div class="row"><a class="btn" href="#borrow">Try another time</a></div>`}</li>`)}</ul>`}
+    ${next.length > 0 && html`<h2>Ready for you</h2><ul class="desk">${next.map((b) => bookingRow(view, b, cancel(b), homes(b) && html`<p>Pick up at ${homes(b)}</p>`))}</ul>`}
+    ${asked.length > 0 && html`<h2>Waiting for an answer</h2><ul class="desk">${asked.map((b) => bookingRow(view, b, cancel(b)))}</ul>`}
+    ${no.length > 0 && html`<h2>Not this time</h2><ul class="desk">${no.map((b) => html`<li><div>${linesText(b.lines)}</div><div>${span(b)}</div>${canAsk && html`<div class="row"><a class="btn" href="#borrow">Try another time</a></div>`}</li>`)}</ul>`}
   </div>`;
 }
 
