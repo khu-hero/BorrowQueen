@@ -79,12 +79,15 @@ their own requests back. With the **desk link** people also approve, hand out an
   first, the app makes the change again on the newer club and checks it again. So the last camera cannot
   go to two people, even when they press at the same moment.
 - **Live updates.** The server sends "this club changed" over a web socket, with no names in it. Each page
-  then reads the club again with its own key. If the socket drops, the page asks every few seconds.
+  then reads the club again with its own key. If no message comes through or the socket drops, the page
+  asks every few seconds instead.
 
-To set up your own server, make a Supabase project, run `server/schema.sql` in its SQL editor, and put the
+`js/config.js` points at the server used for the event. To use your own, make a Supabase project, run `server/schema.sql` in its SQL editor, and put the
 project's URL and publishable key in `js/config.js`. That key is meant for browsers and opens no club.
 Never put a secret or service key there. With both left empty, the app works without a server and hides the
-online parts.
+online parts. A free project goes to sleep after about a week without use, so a scheduled GitHub Action
+(`.github/workflows/keep-awake.yml`) asks it one small question twice a day. If the server is asleep, the
+sample club still works.
 
 ## How we know the plan is right
 
