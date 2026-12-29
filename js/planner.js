@@ -14,7 +14,7 @@ export const SHOW_WEIGHT = 10;
 /** Above this many partial plans the worst are dropped and the result is marked inexact. */
 export const MAX_STATES = 4000;
 
-const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+export const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
 
 export const gapWeight = (session) => (session.kind === 'show' ? SHOW_WEIGHT : 1);
 
@@ -30,14 +30,14 @@ export function lendable(state, gear, sessionId) {
 /** An overdue hold has no known end, so nobody can count on the item. */
 export const isOverdue = (hold, now) => !hold.returned && toMin(hold.end) <= toMin(now);
 
-/** Holds on this item that overlap the session, other than ones by the players themselves. */
+/** Holds on this item that overlap the session, except when the holder plays there and brings it. */
 export function blockingHolds(state, gear, session, players, now) {
   const from = toMin(session.start);
   const to = toMin(session.end);
   return state.holds.filter((h) => {
     if (h.gearId !== gear.id) return false;
     const end = isOverdue(h, now) ? Infinity : toMin(h.end);
-    return toMin(h.start) < to && end > from && !players.every((p) => same(p, h.who));
+    return toMin(h.start) < to && end > from && !players.some((p) => same(p, h.who));
   });
 }
 
@@ -96,19 +96,30 @@ export function canFollow(state, a, b) {
   return toMin(a.end) + travel <= toMin(b.start);
 }
 
-/** What it costs to give `gear` to this slot, or null when that is not possible. */
-export function costOf(state, gear, slot, last, now) {
+/** The part of the cost that does not depend on the rest of the plan, or null if impossible. */
+function fixedCost(state, gear, slot, now) {
   const { session, players } = slot;
   const forOwnerOnly = gear.owner && players.every((p) => same(p, gear.owner));
   if (!forOwnerOnly && !lendable(state, gear, session.id)) return null;
   if (blockingHolds(state, gear, session, players, now).length) return null;
-  if (last && !canFollow(state, last.session, session)) return null;
-
   let cost = 0;
   if (gear.owner && !forOwnerOnly) cost += COST.favour;
   if (!gear.owner && players.some((p) => slot.owners.has(p))) cost += COST.ownLeftHome;
-  if (last && !last.players.some((p) => players.includes(p))) cost += COST.handover;
   return cost;
+}
+
+/** The part that depends on where the item was last. */
+function handoverCost(state, last, slot) {
+  if (!last) return 0;
+  if (!canFollow(state, last.session, slot.session)) return null;
+  return last.players.some((p) => slot.players.includes(p)) ? 0 : COST.handover;
+}
+
+/** What it costs to give `gear` to this slot, or null when that is not possible. */
+export function costOf(state, gear, slot, last, now) {
+  const fixed = fixedCost(state, gear, slot, now);
+  const move = handoverCost(state, last, slot);
+  return fixed === null || move === null ? null : fixed + move;
 }
 
 function solveType(state, items, slots, lastUse, now, maxStates) {
@@ -129,6 +140,7 @@ function solveType(state, items, slots, lastUse, now, maxStates) {
   let paths = [{ cost: 0, last: items.map((g) => lastUse.get(g.id) || null), back: null, item: -1 }];
 
   slots.forEach((slot, i) => {
+    const fixed = items.map((gear) => fixedCost(state, gear, slot, now));
     const best = new Map();
     const offer = (path) => {
       const key = keyOf(path.last, slots[i + 1]);
@@ -136,12 +148,12 @@ function solveType(state, items, slots, lastUse, now, maxStates) {
       if (!rival || path.cost < rival.cost) best.set(key, path);
     };
     for (const path of paths) {
-      items.forEach((gear, k) => {
-        const cost = costOf(state, gear, slot, path.last[k], now);
-        if (cost === null) return;
+      items.forEach((_, k) => {
+        const move = fixed[k] === null ? null : handoverCost(state, path.last[k], slot);
+        if (move === null) return;
         const last = path.last.slice();
         last[k] = slot;
-        offer({ cost: path.cost + cost, last, back: path, item: k });
+        offer({ cost: path.cost + fixed[k] + move, last, back: path, item: k });
       });
       // Leaving a gap is always allowed: it can save an item for two later slots.
       const cost = COST.gap * gapWeight(slot.session);

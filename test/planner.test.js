@@ -59,6 +59,16 @@ test('a held item is out, unless its holder plays it', () => {
   assert.deepEqual(picks(plan(state, NOW)), { 'a/Mina': 'club', 'b/Jo': null });
 });
 
+test('a holder who plays in the session brings the item for everyone', () => {
+  const state = make({
+    gear: [bass('club')],
+    songs: [song('one', ['Mina', 'Bass']), song('two', ['Jo', 'Bass'])],
+    sessions: [session('a', '06T19:00', '06T20:00', ['one', 'two'])],
+    holds: [{ id: 'h', gearId: 'club', who: 'Jo', start: '2027-01-05T10:00', end: '2027-01-08T10:00' }],
+  });
+  assert.deepEqual(picks(plan(state, NOW)), { 'a/Mina+Jo': 'club' });
+});
+
 test('an overdue item is not counted on until it is back', () => {
   const hold = { id: 'h', gearId: 'club', who: 'Sam', start: '2027-01-01T10:00', end: '2027-01-03T10:00' };
   const state = make({

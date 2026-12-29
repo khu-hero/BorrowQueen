@@ -1,8 +1,20 @@
 // Times are local wall-clock strings such as "2027-01-15T19:00".
 // The planner compares them as whole minutes, so no time zone is involved.
 
+// The planner asks for the same few times over and over while it searches.
+const known = new Map();
+
 /** @param {string} s @returns {number} minutes on a zone-free clock */
 export function toMin(s) {
+  let min = known.get(s);
+  if (min === undefined) {
+    if (known.size > 5000) known.clear();
+    known.set(s, (min = parse(s)));
+  }
+  return min;
+}
+
+function parse(s) {
   const [d, t = '00:00'] = s.split('T');
   const [y, m, day] = d.split('-').map(Number);
   const [h, min] = t.split(':').map(Number);
