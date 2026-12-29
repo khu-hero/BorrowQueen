@@ -12,7 +12,7 @@ export const COST = { gap: 1_000_000, favour: 1_000, ownLeftHome: 10, handover: 
 export const SHOW_WEIGHT = 10;
 
 /** Above this many partial plans the worst are dropped and the result is marked inexact. */
-export const MAX_STATES = 4000;
+export const MAX_STATES = 400;
 
 export const same = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
 
@@ -122,28 +122,38 @@ export function costOf(state, gear, slot, last, now) {
   return fixed === null || move === null ? null : fixed + move;
 }
 
-function solveType(state, items, slots, lastUse, now, maxStates) {
+/** Items that nothing tells apart: swapping two of them never changes a plan's cost. */
+function kindsOf(state, items) {
+  const kinds = items.map((g) =>
+    JSON.stringify([
+      g.owner && g.id,
+      state.holds.filter((h) => h.gearId === g.id && !h.returned).map((h) => [h.who, h.start, h.end]),
+    ]),
+  );
+  return [...new Set(kinds)].map((kind) => kinds.flatMap((k, i) => (k === kind ? [i] : [])));
+}
+
+function solveType(state, items, slots, lastUse, now, { maxStates, gapsOnly }) {
   const travel = state.travelMin;
+  const kinds = kindsOf(state, items);
   let exact = true;
 
-  // Only two things about the past matter to the future: who had each item last,
-  // and whether it is still busy when the next session starts.
-  const keyOf = (last, next) =>
-    last
-      .map((use) => {
-        if (!use) return '';
-        const busy = next && toMin(use.session.end) + travel > toMin(next.session.start);
-        return use.players.join('+') + (busy ? '@' + use.session.id : '');
-      })
-      .join('|');
+  // Only two things about the past matter to the future: who had each item last, and
+  // whether it is still busy when the next session starts. Among items of one kind the
+  // order does not matter either, so their parts of the key are sorted.
+  const busy = (use, next) =>
+    use && next && toMin(use.session.end) + travel > toMin(next.session.start) ? '@' + use.session.id : '';
+  const who = (use) => (use && !gapsOnly ? use.players.join('+') : '');
+  const keyOf = (last, part) => kinds.map((group) => group.map((k) => part(last[k])).sort().join('|')).join('/');
 
   let paths = [{ cost: 0, last: items.map((g) => lastUse.get(g.id) || null), back: null, item: -1 }];
 
   slots.forEach((slot, i) => {
     const fixed = items.map((gear) => fixedCost(state, gear, slot, now));
+    const next = slots[i + 1];
     const best = new Map();
     const offer = (path) => {
-      const key = keyOf(path.last, slots[i + 1]);
+      const key = keyOf(path.last, (use) => who(use) + busy(use, next));
       const rival = best.get(key);
       if (!rival || path.cost < rival.cost) best.set(key, path);
     };
@@ -153,13 +163,22 @@ function solveType(state, items, slots, lastUse, now, maxStates) {
         if (move === null) return;
         const last = path.last.slice();
         last[k] = slot;
-        offer({ cost: path.cost + fixed[k] + move, last, back: path, item: k });
+        offer({ cost: path.cost + fixed[k] + (gapsOnly ? 0 : move), last, back: path, item: k });
       });
       // Leaving a gap is always allowed: it can save an item for two later slots.
       const cost = COST.gap * gapWeight(slot.session);
       offer({ cost: path.cost + cost, last: path.last, back: path, item: -1 });
     }
-    paths = [...best.values()];
+    // When the same items are busy, a dearer plan can win back at most one handover per
+    // item later on. If it is behind by that much already, it can never overtake.
+    const lead = new Map();
+    for (const path of best.values()) {
+      path.busy = keyOf(path.last, (use) => busy(use, next));
+      lead.set(path.busy, Math.min(path.cost, lead.get(path.busy) ?? Infinity));
+    }
+    paths = [...best.values()].filter(
+      (path) => path.cost === lead.get(path.busy) || path.cost < lead.get(path.busy) + items.length * COST.handover,
+    );
     if (paths.length > maxStates) {
       paths.sort((a, b) => a.cost - b.cost);
       paths.length = maxStates;
@@ -177,9 +196,10 @@ function solveType(state, items, slots, lastUse, now, maxStates) {
 
 /**
  * Plan every session that has not ended. Ended sessions keep the record in `packed`.
+ * With `gapsOnly` handovers are ignored. That is much faster and finds the same gaps score.
  * @returns {{slots: object[], cost: number, exact: boolean}}
  */
-export function plan(state, now, { maxStates = MAX_STATES } = {}) {
+export function plan(state, now, { maxStates = MAX_STATES, gapsOnly = false } = {}) {
   const sessions = [...state.sessions].sort(
     (a, b) => toMin(a.start) - toMin(b.start) || toMin(a.end) - toMin(b.end) || (a.id < b.id ? -1 : 1),
   );
@@ -209,7 +229,7 @@ export function plan(state, now, { maxStates = MAX_STATES } = {}) {
   for (const type of new Set(slots.filter((s) => !s.past).map((s) => s.type))) {
     const items = state.gear.filter((g) => g.type === type);
     const open = slots.filter((s) => !s.past && s.type === type);
-    const result = solveType(state, items, open, lastUse, now, maxStates);
+    const result = solveType(state, items, open, lastUse, now, { maxStates, gapsOnly });
     open.forEach((slot, i) => (slot.gearId = result.picks[i] < 0 ? null : items[result.picks[i]].id));
     cost += result.cost;
     exact &&= result.exact;

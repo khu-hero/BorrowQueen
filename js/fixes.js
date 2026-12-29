@@ -65,7 +65,7 @@ export function fixesFor(state, sessionId, now, limit = 3) {
 
   for (const slot of slots) {
     for (const { gear, code, hold, session: rival } of reasonsFor(state, before, slot, now)) {
-      if (rival && rival !== session && rival.kind !== 'show' && !rival.packed) rivals.add(rival);
+      if (rival && rival.kind !== 'show' && !rival.packed) rivals.add(rival);
       if (seen.has(gear.id)) continue;
       if (code === 'ask') {
         seen.add(gear.id);
@@ -104,10 +104,14 @@ export function fixesFor(state, sessionId, now, limit = 3) {
   }
 
   const startScore = gapScore(before);
-  const test = (fix) => {
+  const quick = (fix) => {
+    const score = gapScore(plan(fix.next, now, { gapsOnly: true }));
+    return score < startScore && clashesOf(fix.next, now).length <= clashCount ? { ...fix, score } : null;
+  };
+  const inFull = (fix) => {
     const after = plan(fix.next, now);
     const score = gapScore(after);
-    if (score >= startScore || clashesOf(fix.next, now).length > clashCount) return null;
+    if (score >= startScore) return null;
     const left = gapsOf(after);
     return {
       ...fix,
@@ -117,13 +121,15 @@ export function fixesFor(state, sessionId, now, limit = 3) {
     };
   };
 
-  const good = candidates.map(test).filter(Boolean);
+  const good = candidates.map(quick).filter(Boolean);
   // One move per session is enough: the one that closes most, then the smallest shift.
   for (const s of [session, ...rivals]) {
-    const [best] = moves(state, s, now).map(test).filter(Boolean).sort((a, b) => a.score - b.score || a.size - b.size);
+    const [best] = moves(state, s, now).map(quick).filter(Boolean).sort((a, b) => a.score - b.score || a.size - b.size);
     if (best) good.push(best);
   }
   return good
     .sort((a, b) => a.score - b.score || EFFORT[a.kind] - EFFORT[b.kind] || a.size - b.size)
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(inFull)
+    .filter(Boolean);
 }

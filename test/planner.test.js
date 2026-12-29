@@ -190,6 +190,8 @@ test('matches an exhaustive search on 400 random clubs', () => {
     const p = plan(state, NOW);
     assert.equal(p.cost, cheapestByHand(state), `club ${seed}`);
     assert.ok(p.exact);
+    const score = (x) => x.slots.filter((s) => !s.gearId).reduce((n, s) => n + gapWeight(s.session), 0);
+    assert.equal(score(plan(state, NOW, { gapsOnly: true })), score(p), `gaps of club ${seed}`);
     if (p.slots.some((s) => !s.gearId)) withGaps++;
   }
   assert.ok(withGaps > 50 && withGaps < 390, `the sample should be mixed, got ${withGaps}`);
@@ -206,4 +208,19 @@ test('no plan ever puts one item in two places at once', () => {
       assert.ok(toMin(x.session.end) + travel <= toMin(y.session.start), `club ${seed}`);
     }
   }
+});
+
+test('four of each item, 20 rehearsals and 30 players still get the best plan', () => {
+  const base = toMin('2027-01-05T10:00');
+  const types = ['Guitar', 'Bass', 'Amp'];
+  const state = make({
+    gear: types.flatMap((type) => [1, 2, 3, 4].map((n) => ({ id: type + n, name: type + n, type, owner: '', lend: 'yes', home: '' }))),
+    songs: Array.from({ length: 12 }, (_, i) =>
+      song('m' + i, ...types.flatMap((t) => [0, 1].map((k) => ['P' + ((i * 3 + k * 7 + t.length) % 30), t])))),
+    sessions: Array.from({ length: 20 }, (_, i) => {
+      const start = base + (i % 14) * 1440 + (i % 4) * 60;
+      return { id: 's' + i, kind: 'rehearsal', title: '', place: 'R' + (i % 3), start: fromMin(start), end: fromMin(start + 120), songIds: ['m' + (i % 12), 'm' + ((i + 5) % 12)] };
+    }),
+  });
+  assert.ok(plan(state, NOW).exact);
 });
