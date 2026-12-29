@@ -33,35 +33,42 @@ export function clean(raw) {
         given: ids(b.given), back: ids(b.back),
         lines: rows(b.lines, 30).map((l) => ({ kind: text(l.kind), count: whole(l.count, 0, 99, 0) })).filter((l) => l.kind && l.count),
         ...(isTime(b.returnedAt) && { returnedAt: b.returnedAt }),
+        ...(/^[0-9a-f]{64}$/.test(b.lock) && { lock: b.lock }),
       }))
       .filter((b) => b.id && b.who),
   };
 }
 
+/** A club in this browser. js/live.js has the online one, with the same methods. */
 export function createStore(first, storage = null) {
   let state = first;
   let past = [];
   const listeners = [];
-  const save = () => {
+  const put = (next) => {
+    state = next;
     try { storage?.setItem(KEY, JSON.stringify(state)); } catch { /* private mode: keep going without saving */ }
+    listeners.forEach((f) => f());
   };
-  const tell = () => listeners.forEach((f) => f());
+  const commit = async (change) => {
+    const next = change(state);
+    if (typeof next === 'string') throw new Error(next);
+    if (!next) throw new Error('busy');
+    past = [...past.slice(-49), state];
+    put(next);
+  };
   return {
+    live: false,
+    role: 'desk',
     get state() { return state; },
     get canUndo() { return past.length > 0; },
     subscribe: (f) => listeners.push(f),
-    commit(next) {
-      past = [...past.slice(-49), state];
-      state = next;
-      save();
-      tell();
-    },
-    undo() {
-      if (!past.length) return;
-      state = past.pop();
-      save();
-      tell();
-    },
+    commit,
+    async undo() { if (past.length) put(past.pop()); },
+    ask: (booking) => commit((s) => ({
+      ...s, bookings: [...s.bookings, { ...booking, id: newId('b'), status: 'asked', given: [], back: [] }],
+    })),
+    canCancel: () => true,
+    cancel: (id) => commit((s) => ({ ...s, bookings: s.bookings.filter((b) => b.id !== id) })),
   };
 }
 

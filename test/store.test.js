@@ -36,20 +36,20 @@ test('bad rows are dropped and the rest is kept', () => {
   assert.deepEqual(club.bookings.map((b) => [b.id, b.given, b.back, b.lines[0].count]), [['x', ['a'], [], 99]]);
 });
 
-test('undo restores the club and saving survives a reload', () => {
+test('undo restores the club and saving survives a reload', async () => {
   const box = new Map();
   const storage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
   const store = createStore(emptyClub(), storage);
-  store.commit({ ...store.state, name: 'Basement' });
+  await store.commit((s) => ({ ...s, name: 'Basement' }));
   assert.equal(load(storage).name, 'Basement');
-  store.undo();
+  await store.undo();
   assert.equal(load(storage).name, 'My club');
   assert.equal(store.canUndo, false);
 });
 
-test('a full or blocked storage does not stop the app', () => {
+test('a full or blocked storage does not stop the app', async () => {
   const store = createStore(emptyClub(), { setItem() { throw new Error('full'); } });
-  store.commit({ ...store.state, name: 'Still here' });
+  await store.commit((s) => ({ ...s, name: 'Still here' }));
   assert.equal(store.state.name, 'Still here');
 });
 
