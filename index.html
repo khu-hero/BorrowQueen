@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BorrowQueen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="BorrowQueen plans which instrument goes to which rehearsal, from the first practice to show night, and says what is missing in time to fix it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="logo" href="#board" aria-label="BorrowQueen, go to the board">
+      <svg viewBox="0 0 40 30" width="40" height="30" aria-hidden="true">
+        <path d="M3 8l9 8 8-14 8 14 9-8-4 17H7z" fill="#15120d"/><path d="M6.5 27h27" stroke="#d7263d" stroke-width="4"/>
+      </svg>
+      BorrowQueen
+    </a>
+    <nav id="nav" aria-label="Main"></nav>
+    <div class="tools" id="tools"></div>
+  </div>
+</header>
+<main id="main" tabindex="-1"><p class="wrap">Loading the plan…</p></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<noscript><p class="wrap">BorrowQueen needs JavaScript to work out the plan.</p></noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
