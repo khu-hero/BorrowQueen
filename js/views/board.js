@@ -10,7 +10,7 @@ export function nextShow(state, now) {
     .sort((a, b) => toMin(a.start) - toMin(b.start))[0];
 }
 
-function headline({ state, now, review }) {
+function headline({ state, now, review }, todo) {
   const show = nextShow(state, now);
   const before = show ? `before ${show.title}` : 'in the plan';
   const n = review.gaps.length;
@@ -22,16 +22,18 @@ function headline({ state, now, review }) {
       ${show && html`<strong>${days === 0 ? 'The show is today.' : days === 1 ? 'The show is tomorrow.' : `${days} days to go.`}</strong>`}
       ${covered} of ${count(review.needed, 'need')} covered across ${count(state.sessions.filter((s) => !s.packed).length, 'session')}.
     </p>
-    <div class="meter" role="img" aria-label="${covered} of ${review.needed} needs covered"><i style="width:${review.needed ? (100 * covered) / review.needed : 0}%"></i></div>`;
+    <div class="meter" role="img" aria-label="${covered} of ${review.needed} needs covered"><i style="width:${review.needed ? (100 * covered) / review.needed : 0}%"></i></div>
+    ${todo > 0 && html`<div class="row">${button(n ? 'Show the fixes' : `Show ${count(todo, 'thing')} to sort out`, 'show-fix', {}, 'main')}</div>`}`;
 }
 
-const reasonText = ({ gear, code, session, hold }) =>
+const reasonText = ({ gear, code, session, hold, players }) =>
   ({
-    ask: `${gear.name} is ${gear.owner}'s, and nobody has asked yet`,
+    ask: `${gear.name} belongs to ${gear.owner}, who has not been asked`,
     private: `${gear.owner} keeps ${gear.name} for themselves`,
     overdue: `${gear.name} was due back from ${hold?.who}`,
     held: `${hold?.who} has ${gear.name}`,
     busy: `${gear.name} is in use at ${session?.title}, ${session && fmtTime(session.start)}`,
+    here: `${players && list(players)} already ${players?.length > 1 ? 'use' : 'uses'} ${gear.name} here`,
     travel: `${gear.name} cannot get here in time from ${session?.title}`,
     free: `${gear.name} is free`,
   })[code];
@@ -42,7 +44,7 @@ function gapCard(view, { session, slots }) {
   const reasons = [...new Set(slots.flatMap((s) => s.reasons.map((r) => reasonText(r))))];
   const none = [...new Set(slots.filter((s) => !s.reasons.length).map((s) => s.type))];
   return html`
-    <article class="card">
+    <article class="card" id="fix-${session.id}" tabindex="-1">
       <h3>${session.title}</h3>
       <p class="when">${fmtWhen(session.start)}, ${session.place}</p>
       <ul class="missing">${slots.map((s) => html`<li><b>No ${s.type.toLowerCase()}</b> for ${list(s.players)}</li>`)}</ul>
@@ -117,7 +119,7 @@ function table({ state, now, review }) {
             <tr class="group"><th scope="colgroup" colspan="${sessions.length + 1}"><span>${type}</span></th></tr>
             ${state.gear.filter((g) => g.type === type).map((g) => html`<tr><th scope="row">${g.name}</th>${sessions.map((s) => cell(g, s))}</tr>`)}
             ${lost.some((l) => l.length) && html`<tr class="lost"><th scope="row">Missing</th>
-              ${lost.map((l) => html`<td>${l.map((x) => html`<span class="gap">for ${x.players.join(', then ')}</span>`)}</td>`)}</tr>`}
+              ${lost.map((l, i) => html`<td>${l.map((x) => html`<button type="button" class="gap" data-do="show-fix" data-id="${sessions[i].id}" aria-label="No ${type.toLowerCase()} for ${list(x.players)} at ${sessions[i].title}, ${fmtDay(sessions[i].start)}. Show the fixes.">${x.players.join(', then ')}</button>`)}</td>`)}</tr>`}
           </tbody>`;
         })}
       </table>
@@ -136,12 +138,12 @@ export function board(view) {
   }
   const cards = [...otherCards(view), ...review.gapsBySession.map((g) => gapCard(view, g))];
   return html`
-    <section class="hero"><div class="wrap">${headline(view)}</div></section>
+    <section class="hero"><div class="wrap">${headline(view, cards.length)}</div></section>
     <div class="wrap">
-      ${cards.length ? html`<h2>${count(cards.length, 'thing')} to sort out</h2><div class="cards">${cards}</div>` : ''}
-      <h2>Who has what, and when</h2>
-      <p class="note">Players in different songs share an instrument, so “Mina, then Jo” is one guitar used in turn.
-        ${review.plan.exact ? '' : 'This club is very large, so the plan may not be the best possible one.'}</p>
       ${table(view)}
+      <p class="note">Each strip of tape is an instrument at a session, with the people who play it.
+        “Mina, then Jo” is one instrument used in turn, because they play in different songs.
+        ${review.plan.exact ? '' : 'This club is very large, so the plan may not be the best possible one.'}</p>
+      ${cards.length ? html`<h2 id="to-sort" tabindex="-1">${count(cards.length, 'thing')} to sort out</h2><div class="cards">${cards}</div>` : ''}
     </div>`;
 }

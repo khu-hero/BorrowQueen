@@ -92,6 +92,11 @@ const start = async () => {
       const fix = fixesFor(store.state, session, localNow())[Number(i)];
       if (fix) commit(fix.next, `${fix.closes} ${fix.closes === 1 ? 'gap' : 'gaps'} closed`);
     },
+    'show-fix'({ id }) {
+      const el = $(id ? `fix-${id}` : 'to-sort');
+      el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      el?.focus({ preventScroll: true });
+    },
     'copy-fix'({ session, i }) {
       const fix = fixesFor(store.state, session, localNow())[Number(i)];
       if (fix) copy(fix.message);

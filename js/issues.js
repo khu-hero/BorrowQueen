@@ -20,10 +20,11 @@ export function reasonsFor(state, p, slot, now) {
       const rival = p.slots.find((s) => {
         if (s === slot || s.gearId !== gear.id) return false;
         const [a, b] = toMin(s.session.start) <= toMin(slot.session.start) ? [s, slot] : [slot, s];
-        return s.session === slot.session || !canFollow(state, a.session, b.session);
+        return !canFollow(state, a.session, b.session);
       });
       if (!rival) return { gear, code: 'free' };
-      const code = rival.session !== slot.session && !overlaps(rival.session, slot.session) ? 'travel' : 'busy';
+      if (rival.session === slot.session) return { gear, code: 'here', players: rival.players };
+      const code = !overlaps(rival.session, slot.session) ? 'travel' : 'busy';
       return { gear, code, session: rival.session };
     });
 }
