@@ -45,6 +45,20 @@ A booking goes `asked` → `approved` → `out` → `returned`, or ends as `decl
 - **My loans**: one person's requests, pick-ups and returns.
 - **Items**: everything the club owns.
 
+## Online
+
+A club is one row in the database, and a save replaces it as a whole. That suits a club's size (a few
+hundred bookings) and means that the same planner runs everywhere, with no second copy of the rules on
+the server. The price is that two saves at once must be ordered, so each save names the version it
+started from, and the loser tries again on the newer club.
+
+The server decides only who may do what. A desk key can save anything, so the check that an item is not
+lent twice is made in the desk's browser, again after every conflict. A members' key can only add a
+request or take one back, and the server builds that request itself.
+
+There are no accounts, because people would have to sign up before they could borrow a tent. A link is
+the key, as with a shared document.
+
 ## Not in this version
 
-Live sync between phones. A club lives in one browser, and a plan is shared as a read-only link.
+Accounts, reminders sent by the app, and a history of past loans beyond what the desk keeps.

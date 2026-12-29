@@ -8,7 +8,8 @@ Made for Cosmo Hacks 2026, College+ division. Theme: Tech for Student & Communit
 
 ## Try it
 
-A sample club is already loaded. There is no sign-up, and everything you type stays in your browser.
+A sample club is already loaded. There is no sign-up, and everything you type stays in your browser
+until you choose to put a club online.
 
 1. The **Board** says two bookings will come up short. Camera 1 is late, and one tent is in repair.
 2. Press **Take it back** on the camera, then move the two bookings to the times it suggests. The
@@ -16,14 +17,17 @@ A sample club is already loaded. There is no sign-up, and everything you type st
 3. Open **Borrow**, choose a time and a few things, and send a request.
 4. Open **Desk** to approve it, hand it out and take it back. Say where each item was left.
 
-To run it yourself you need Node 20.11 or newer and nothing else:
+To see it on two phones, press **Share**, then **Put it online**. One phone keeps the desk and the other
+scans the QR code. A request from one appears on the other by itself, and so does the answer.
+
+To run it yourself you need Node 20.11 or newer:
 
 ```sh
-npm start   # http://localhost:4173
-npm test
+npm start                 # http://localhost:4173
+npm install && npm test   # the tests use a small Postgres that runs inside Node
 ```
 
-There are no dependencies and there is no build step, so any static host can serve the folder.
+The app itself has no dependencies and no build step, so any static host can serve the folder.
 
 ## Why
 
@@ -55,10 +59,32 @@ lend fewer. It applies each one to a copy, plans everything again, and offers it
 | `js/planner.js` | The rules, the search, and what is free at a given time |
 | `js/issues.js` | Short bookings and their reasons, late loans, items left elsewhere |
 | `js/fixes.js` | Tries changes and keeps the ones that work |
-| `js/store.js` | Saving, undo, and share links |
+| `js/store.js` | A club in this browser: saving, undo, and read-only copies |
+| `js/live.js` | A club online: the same store, shared between phones |
+| `js/qr.js` | Draws the QR code for the members' link |
+| `server/schema.sql` | The database side: who may read, ask and change |
 | `js/views/` | The five screens and the forms |
 
 The rules and the reasons behind them are in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Online clubs
+
+An online club has two links. With the **members' link** people see the club, ask for things and take
+their own requests back. With the **desk link** people also approve, hand out and change everything.
+
+- **Access.** The browser cannot reach the table. It can only call a few database functions, and each
+  one checks the club's id and key first. The database keeps hashes of the keys, not the keys. A member's
+  phone cannot approve its own request, because the database builds the request and always marks it as asked.
+- **Two people at once.** Every save says which version of the club it started from. If someone else was
+  first, the app makes the change again on the newer club and checks it again. So the last camera cannot
+  go to two people, even when they press at the same moment.
+- **Live updates.** The server sends "this club changed" over a web socket, with no names in it. Each page
+  then reads the club again with its own key. If the socket drops, the page asks every few seconds.
+
+To set up your own server, make a Supabase project, run `server/schema.sql` in its SQL editor, and put the
+project's URL and publishable key in `js/config.js`. That key is meant for browsers and opens no club.
+Never put a secret or service key there. With both left empty, the app works without a server and hides the
+online parts.
 
 ## How we know the plan is right
 
@@ -66,11 +92,18 @@ The rules and the reasons behind them are in [docs/DESIGN.md](docs/DESIGN.md).
 cost every time. It also checks on random clubs that no item is ever lent to two people at once, and
 that whatever the app calls free can really be booked.
 
+The tests also run the real `server/schema.sql` as the role that a browser gets. They check that strangers,
+other clubs and members cannot read or change what they should not, and what happens when two desks or two
+borrowers act at the same time or the connection drops.
+
 ## Limits
 
-- Each club lives in one browser. Requests do not travel between phones yet.
-- A share link holds a read-only copy. It does not update by itself, and anyone with the link can read
-  the names in it.
+- There are no accounts. Whoever has a link has its rights, and a link cannot be changed later. If one gets
+  out, delete the online club and put it online again.
+- Members can see each other's names and bookings, and type their own name, so a member could ask under
+  someone else's. The desk decides.
+- If the desk link is lost, nobody can open the desk again.
+- A read-only copy sent as a link does not update by itself.
 
 ## Earlier work
 
