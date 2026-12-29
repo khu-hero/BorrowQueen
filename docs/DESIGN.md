@@ -32,7 +32,7 @@ updates every rehearsal that plays it.
    guitars as its busiest song, not one for every guitarist.
 2. **One item, one place.** An item can go to two sessions only if the first one ends
    before the second starts, plus travel time when the places differ.
-3. **A held item is out**, unless the person who holds it is the one who plays it.
+3. **A held item is out**, unless the person who holds it plays in that session and brings it.
 4. **An overdue item is not counted on** until someone says it is back.
 5. **Someone's own instrument** is used by its owner. Others get it only if the owner
    lends it freely, or said yes for that session.
@@ -41,7 +41,7 @@ updates every rehearsal that plays it.
 
 ## Screens
 
-- **Board**: every item against every session, with gaps and their fixes on top.
+- **Board**: every item against every session, then the gaps with their fixes.
 - **Rehearsals**: what each session needs, who brings it, and the check afterwards.
 - **My list**: one person's pick-ups and handovers.
 - **Songs** and **Gear**: the two lists that everything is worked out from.
