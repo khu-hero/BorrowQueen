@@ -4,7 +4,7 @@
 import { addMin, dayOf, fmtDay, fmtTime, fmtWhen, toMin } from './time.js';
 import { plan, stillOut } from './planner.js';
 import { gapScore, gapsOf, reasonsFor } from './issues.js';
-import { counted } from './html.js';
+import { counted, list, plural } from './html.js';
 
 const EFFORT = { back: 0, early: 1, move: 2, less: 3 };
 const SHIFTS = [
@@ -17,7 +17,7 @@ export const patchBooking = (state, id, patch) => ({
   bookings: state.bookings.map((b) => (b.id === id ? { ...b, ...patch } : b)),
 });
 
-export const linesText = (lines) => lines.map((l) => counted(l.count, l.kind)).join(' and ');
+export const linesText = (lines) => list(lines.map((l) => counted(l.count, l.kind)));
 
 function reasonable(start, end, now) {
   const inHours = (t) => t.slice(11) >= '08:00' && t.slice(11) <= '23:00';
@@ -79,7 +79,7 @@ export function fixesFor(state, bookingId, now, limit = 3) {
     .map(({ m, start, end }) => ({
       kind: 'move', size: Math.abs(m), confirm: 'Move it',
       title: `Move the booking to ${dayOf(start) === dayOf(booking.start) ? fmtTime(start) : fmtWhen(start)}`,
-      message: `Hi ${booking.who}, we are short of ${kinds.join(' and ').toLowerCase()} on ${fmtDay(booking.start)}. Could you take it from ${fmtWhen(start)} to ${fmtWhen(end)} instead?`,
+      message: `Hi ${booking.who}, we are short of ${list(kinds.map(plural))} on ${fmtDay(booking.start)}. Could you take it from ${fmtWhen(start)} to ${fmtWhen(end)} instead?`,
       next: patchBooking(state, booking.id, { start, end }),
     }))
     .flatMap(test)

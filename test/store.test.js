@@ -55,5 +55,5 @@ test('a full or blocked storage does not stop the app', () => {
 
 test('typed names are escaped, and kinds are counted', () => {
   assert.equal(String(html`<b title="${'"x'}">${'<img onerror=1>'}</b>${[html`<i>ok</i>`]}`), '<b title="&quot;x">&lt;img onerror=1&gt;</b><i>ok</i>');
-  assert.deepEqual([counted(1, 'Tent'), counted(2, 'Tent'), counted(1, 'Board games')], ['1 tent', '2 tents', '1 board games']);
+  assert.deepEqual([counted(1, 'Tent'), counted(2, 'Tent'), counted(2, 'Glasses')], ['1 tent', '2 tents', '2 glasses']);
 });

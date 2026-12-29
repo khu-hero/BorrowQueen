@@ -2,18 +2,18 @@
 // or into a message that says what to correct.
 
 import { html } from '../html.js';
-import { addMin, dayOf, fmtDay, fmtTime, timeOf, toMin } from '../time.js';
-import { everyone, stopsFor } from '../itinerary.js';
+import { dayOf, fmtTime, fmtWhen, toMin } from '../time.js';
+import { isLate, plan, stillOut } from '../planner.js';
+import { linesText, patchBooking, takeBack } from '../fixes.js';
 import { newId } from '../store.js';
-import { button } from './parts.js';
+import { button, kindsOf, tape } from './parts.js';
+import { peopleOf } from './pages.js';
 
-const COMMON_TYPES = ['Guitar', 'Bass', 'Keyboard', 'Amp', 'Drums', 'Cajon', 'Mic'];
+const COMMON_KINDS = ['Camera', 'Tent', 'Speaker', 'Guitar', 'Projector', 'Folding table', 'Board game', 'Tripod'];
 const options = (id, values) => html`<datalist id="${id}">${[...new Set(values)].filter(Boolean).map((v) => html`<option value="${v}">`)}</datalist>`;
-const typesOf = (state) => [...state.gear.map((g) => g.type), ...state.songs.flatMap((s) => s.parts.map((p) => p.type)), ...COMMON_TYPES];
-const upsert = (rows, row) => (rows.some((r) => r.id === row.id) ? rows.map((r) => (r.id === row.id ? row : r)) : [...rows, row]);
 const val = (form, name) => String(form.get(name) || '').trim();
 
-const frame = (title, body, { save = 'Save', remove = null } = {}) => html`
+const frame = (title, body, { save = 'Save', remove = null, removeLabel = 'Delete' } = {}) => html`
   <form method="dialog" novalidate>
     <h2 id="dialog-title">${title}</h2>
     ${body}
@@ -21,123 +21,114 @@ const frame = (title, body, { save = 'Save', remove = null } = {}) => html`
     <div class="row foot">
       <button class="main" value="save">${save}</button>
       ${button('Cancel', 'close-dialog')}
-      ${remove && button('Delete', 'remove', remove, 'danger')}
+      ${remove && button(removeLabel, 'remove', remove, 'danger')}
     </div>
   </form>`;
 
-function editSession(state, now, { id }) {
-  const old = state.sessions.find((s) => s.id === id);
-  const start = old?.start || addMin(dayOf(now) + 'T19:00', 1440);
-  const s = old || { kind: 'rehearsal', title: '', start, end: addMin(start, 120), place: state.sessions.at(-1)?.place || '', songIds: [] };
+function editItem(state, now, { id }) {
+  const old = state.items.find((i) => i.id === id);
+  const last = state.items.at(-1);
+  const i = old || { name: '', kind: '', home: last?.home || 'Club room', state: 'ok' };
+  const isOut = state.bookings.some((b) => stillOut(b).includes(id));
   return {
-    markup: frame(old ? 'Edit session' : 'Add a session', html`
-      <fieldset class="choice"><legend>What is it?</legend>
-        <label><input type="radio" name="kind" value="rehearsal" ${s.kind === 'rehearsal' && 'checked'}> Rehearsal</label>
-        <label><input type="radio" name="kind" value="show" ${s.kind === 'show' && 'checked'}> Show</label></fieldset>
-      <label>Name <input name="title" value="${s.title}" placeholder="Static Socks practice" maxlength="80"></label>
-      <div class="pair">
-        <label>Day <input type="date" name="day" value="${dayOf(s.start)}"></label>
-        <label>From <input type="time" name="from" value="${timeOf(s.start)}"></label>
-        <label>To <input type="time" name="to" value="${timeOf(s.end)}"></label>
-      </div>
-      <label>Place <input name="place" value="${s.place}" list="places" maxlength="80"></label>
-      ${options('places', state.sessions.map((x) => x.place))}
-      <fieldset><legend>Songs</legend>
-        ${state.songs.length ? state.songs.map((x) => html`<label class="tick"><input type="checkbox" name="songs" value="${x.id}" ${s.songIds.includes(x.id) && 'checked'}> ${x.title}${x.team && html` <small>${x.team}</small>`}</label>`) : html`<p>Add songs first, then pick them here.</p>`}
-      </fieldset>`, { remove: old && { list: 'sessions', id } }),
+    markup: frame(old ? 'Edit item' : 'Add an item', html`
+      <label>Kind <input name="kind" value="${i.kind}" list="kinds" placeholder="Tent" maxlength="80"></label>
+      <label>Name <input name="name" value="${i.name}" placeholder="Tent 1" maxlength="80"></label>
+      ${!old && html`<label>How many? <input type="number" name="count" value="1" min="1" max="50"></label>
+        <p class="note">With more than one, they are numbered: Tent 1, Tent 2.</p>`}
+      <label>Where it is kept <input name="home" value="${i.home}" list="homes" maxlength="80"></label>
+      ${old && html`<label class="tick"><input type="checkbox" name="repair" ${i.state === 'repair' && 'checked'}> In repair, do not lend it</label>`}
+      ${isOut && html`<p class="note">This item is out now, so it cannot be deleted.</p>`}
+      ${options('kinds', [...kindsOf(state), ...COMMON_KINDS])}${options('homes', state.items.map((x) => x.home))}`,
+    { remove: old && !isOut && { list: 'items', id } }),
     read(form) {
-      const day = val(form, 'day');
-      const row = {
-        id: old?.id || newId('s'), kind: val(form, 'kind') || 'rehearsal',
-        title: val(form, 'title') || (val(form, 'kind') === 'show' ? 'The show' : 'Rehearsal'),
-        start: `${day}T${val(form, 'from')}`, end: `${day}T${val(form, 'to')}`,
-        place: val(form, 'place'), songIds: form.getAll('songs'),
-      };
-      if (!day || row.start.length !== 16 || row.end.length !== 16) return 'Fill in the day and both times.';
-      if (toMin(row.end) <= toMin(row.start)) return 'The end must be later than the start.';
-      if (old?.packed && toMin(row.end) <= toMin(now)) row.packed = old.packed;
-      return { ...state, sessions: upsert(state.sessions, row) };
+      const typed = val(form, 'kind');
+      if (!typed) return 'Say what kind of thing it is.';
+      const kind = [...kindsOf(state), ...COMMON_KINDS].find((k) => k.toLowerCase() === typed.toLowerCase()) || typed;
+      const name = val(form, 'name') || kind;
+      const home = val(form, 'home');
+      if (old) {
+        const row = { ...old, name, kind, home, place: old.place === old.home ? home : old.place, state: form.get('repair') ? 'repair' : 'ok' };
+        return { ...state, items: state.items.map((x) => (x.id === id ? row : x)) };
+      }
+      const n = Math.round(Number(form.get('count')));
+      if (!(n >= 1 && n <= 50)) return 'Add 1 to 50 at a time.';
+      const base = name.replace(/\s*\d+$/, '');
+      const first = Number(name.match(/(\d+)$/)?.[1] || state.items.filter((x) => x.kind === kind).length + 1);
+      const rows = Array.from({ length: n }, (_, k) => ({ id: newId('i'), name: n === 1 ? name : `${base} ${first + k}`, kind, home, place: home, state: 'ok' }));
+      return { ...state, items: [...state.items, ...rows] };
     },
   };
 }
 
-export const partRow = (part = { player: '', type: '' }) => html`
-  <div class="part">
-    <input name="player" value="${part.player}" list="people" placeholder="Player" aria-label="Player" maxlength="80">
-    <input name="type" value="${part.type}" list="types" placeholder="Needs" aria-label="Instrument" maxlength="80">
-    ${button('Remove', 'remove-part')}
-  </div>`;
-
-function editSong(state, now, { id }) {
-  const old = state.songs.find((s) => s.id === id);
-  const s = old || { title: '', team: state.songs.at(-1)?.team || '', parts: [undefined, undefined] };
+function editBooking(state, now, { id }) {
+  const b = state.bookings.find((x) => x.id === id);
+  const isOut = b.status === 'out';
   return {
-    markup: frame(old ? 'Edit song' : 'Add a song', html`
-      <label>Title <input name="title" value="${s.title}" maxlength="80"></label>
-      <label>Team <input name="team" value="${s.team}" list="teams" maxlength="80"></label>
-      <fieldset><legend>Who plays, and what they need</legend>
-        <div id="parts">${s.parts.map(partRow)}</div>${button('Add a player', 'add-part')}</fieldset>
-      ${options('teams', state.songs.map((x) => x.team))}${options('people', everyone(state))}${options('types', typesOf(state))}`,
-    { remove: old && { list: 'songs', id } }),
+    markup: frame(isOut ? 'Change the return time' : 'Change the booking', html`
+      <p class="note">${b.who}, ${linesText(b.lines)}</p>
+      ${!isOut && html`<label>From <input type="datetime-local" name="start" value="${b.start}"></label>`}
+      <label>${isOut ? 'Back by' : 'Until'} <input type="datetime-local" name="end" value="${b.end}"></label>
+      ${!isOut && html`<fieldset><legend>How many</legend>${b.lines.map((l, i) => html`<label class="amount">${l.kind} <input type="number" name="n${i}" value="${l.count}" min="0" max="99"></label>`)}</fieldset>
+      <label>What is it for? <input name="purpose" value="${b.purpose}" maxlength="200"></label>`}`,
+    { remove: !isOut && { list: 'bookings', id }, removeLabel: 'Delete booking' }),
     read(form) {
-      const types = form.getAll('type').map((t) => String(t).trim());
-      const known = typesOf(state);
-      const parts = form.getAll('player').map((p, i) => ({
-        player: String(p).trim(),
-        type: known.find((t) => t.toLowerCase() === types[i].toLowerCase()) || types[i],
-      }));
-      if (!val(form, 'title')) return 'Give the song a title.';
-      if (parts.some((p) => Boolean(p.player) !== Boolean(p.type))) return 'Each line needs both a player and an instrument.';
-      const row = { id: old?.id || newId('m'), title: val(form, 'title'), team: val(form, 'team'), parts: parts.filter((p) => p.player) };
-      return { ...state, songs: upsert(state.songs, row) };
+      const start = isOut ? b.start : val(form, 'start').slice(0, 16);
+      const end = val(form, 'end').slice(0, 16);
+      if (start.length !== 16 || end.length !== 16) return 'Fill in both dates.';
+      if (toMin(end) <= toMin(start)) return 'It must come back after it goes out.';
+      if (toMin(end) <= toMin(now)) return 'The return time must be later than now.';
+      if (isOut) return patchBooking(state, id, { end });
+      const lines = b.lines.map((l, i) => ({ ...l, count: Math.round(Number(form.get('n' + i))) })).filter((l) => l.count > 0);
+      if (!lines.length) return 'Keep at least one thing, or delete the booking.';
+      return patchBooking(state, id, { start, end, lines, purpose: val(form, 'purpose') });
     },
   };
 }
 
-function editGear(state, now, { id, type = '' }) {
-  const old = state.gear.find((g) => g.id === id);
-  const g = old || { name: '', type, owner: '', lend: 'ask', home: 'Club room' };
+function handOut(state, now, { id }) {
+  const b = state.bookings.find((x) => x.id === id);
+  const planned = plan(state, now).slots.filter((s) => s.booking.id === id);
+  const gone = new Set(state.bookings.flatMap(stillOut));
+  const here = (kind) => state.items.filter((i) => i.kind === kind && i.state === 'ok' && !gone.has(i.id));
+  // The planned item may still be out if this is early, so fall back to anything that is here.
+  const used = new Set();
+  const rows = planned.map((s) => {
+    const list = here(s.kind);
+    const pick = list.find((i) => i.id === s.itemId && !used.has(i.id)) || list.find((i) => !used.has(i.id));
+    if (pick) used.add(pick.id);
+    return { kind: s.kind, list, pick };
+  });
   return {
-    markup: frame(old ? 'Edit instrument' : 'Add gear', html`
-      <label>Name <input name="name" value="${g.name}" placeholder="Red guitar" maxlength="80"></label>
-      <label>Type <input name="type" value="${g.type}" list="types" placeholder="Guitar" maxlength="80"></label>
-      <label>Owner <input name="owner" value="${g.owner}" list="people" placeholder="Leave empty for club gear" maxlength="80"></label>
-      <label>If someone owns it, can others use it?
-        <select name="lend">${[['yes', 'Yes, any time'], ['ask', 'Ask each time'], ['no', 'No, only the owner plays it']].map(([v, t]) => html`<option value="${v}" ${g.lend === v && 'selected'}>${t}</option>`)}</select></label>
-      <label>Where it is kept <input name="home" value="${g.home}" maxlength="80"></label>
-      ${options('people', everyone(state))}${options('types', typesOf(state))}`, { remove: old && { list: 'gear', id } }),
+    markup: frame(`Hand out to ${b.who}`, html`
+      <p class="note">Until ${fmtWhen(b.end)}. Check the label on each item.</p>
+      ${rows.map((r, i) => html`<label>${r.kind} <select name="i${i}"><option value="">Not handed out</option>
+        ${r.list.map((x) => html`<option value="${x.id}" ${x === r.pick && 'selected'}>${x.name}${x.place && x.place !== x.home ? ` (at ${x.place})` : ''}</option>`)}</select></label>`)}`, { save: 'Hand out' }),
     read(form) {
-      const t = val(form, 'type');
-      if (!val(form, 'name') || !t) return 'Fill in the name and the type.';
-      const owner = val(form, 'owner');
-      const row = {
-        id: old?.id || newId('g'), name: val(form, 'name'),
-        type: typesOf(state).find((x) => x.toLowerCase() === t.toLowerCase()) || t,
-        owner, lend: owner ? val(form, 'lend') : 'yes', home: val(form, 'home'),
-      };
-      return { ...state, gear: upsert(state.gear, row) };
+      const given = rows.map((_, i) => val(form, 'i' + i)).filter(Boolean);
+      if (!given.length) return 'Choose at least one item.';
+      if (new Set(given).size !== given.length) return 'The same item is chosen twice.';
+      const lines = kindsOf(state).map((kind) => ({ kind, count: given.filter((g) => state.items.find((i) => i.id === g).kind === kind).length })).filter((l) => l.count);
+      const start = toMin(b.start) > toMin(now) ? now : b.start;
+      return patchBooking(state, id, { status: 'out', given, back: [], lines, start });
     },
   };
 }
 
-function editHold(state, now, { id, gear = '', who = '' }) {
-  const old = state.holds.find((h) => h.id === id);
-  const start = now.slice(0, 14) + '00';
-  const h = old || { gearId: gear, who, start, end: addMin(start, 1440) };
+function takeBackForm(state, now, { id }) {
+  const b = state.bookings.find((x) => x.id === id);
+  const rows = stillOut(b).map((x) => state.items.find((i) => i.id === x)).filter(Boolean);
   return {
-    markup: frame(old ? 'Edit loan' : 'Lend one out', html`
-      <label>Instrument <select name="gear">${state.gear.map((g) => html`<option value="${g.id}" ${g.id === h.gearId && 'selected'}>${g.name}</option>`)}</select></label>
-      <label>Who has it <input name="who" value="${h.who}" list="people" maxlength="80"></label>
-      <label>From <input type="datetime-local" name="start" value="${h.start}"></label>
-      <label>Back by <input type="datetime-local" name="end" value="${h.end}"></label>
-      ${options('people', everyone(state))}`, { remove: old && { list: 'holds', id } }),
+    markup: frame(`Take back from ${b.who}`, html`
+      ${isLate(b, now) && html`<p class="late">Due ${fmtWhen(b.end)}</p>`}
+      ${rows.map((i) => html`<fieldset class="back"><label class="tick"><input type="checkbox" name="back" value="${i.id}" checked> ${tape(state, i)}</label>
+        <label>Where is it now? <input name="place-${i.id}" value="${i.home}" list="homes" maxlength="80"></label></fieldset>`)}
+      <p class="note">Untick anything that is not back yet.</p>
+      ${options('homes', state.items.flatMap((x) => [x.home, x.place]))}`, { save: 'Take back' }),
     read(form) {
-      const row = { id: old?.id || newId('h'), gearId: val(form, 'gear'), who: val(form, 'who'), start: val(form, 'start').slice(0, 16), end: val(form, 'end').slice(0, 16), returned: false };
-      if (!row.gearId) return 'Add an instrument first.';
-      if (!row.who) return 'Say who has it.';
-      if (row.start.length !== 16 || row.end.length !== 16) return 'Fill in both dates.';
-      if (toMin(row.end) <= toMin(row.start)) return 'It must come back after it goes out.';
-      return { ...state, holds: upsert(state.holds, row) };
+      const ids = form.getAll('back');
+      if (!ids.length) return 'Tick at least one item.';
+      return takeBack(state, id, ids, now, Object.fromEntries(ids.map((x) => [x, val(form, 'place-' + x)])));
     },
   };
 }
@@ -146,41 +137,39 @@ function editClub(state) {
   return {
     markup: frame('Club settings', html`
       <label>Club name <input name="name" value="${state.name}" maxlength="80"></label>
-      <label>Minutes to carry gear between two places <input type="number" name="travel" min="0" max="240" step="5" value="${state.travelMin}"></label>
+      <label>Longest loan, in days <input type="number" name="max" min="1" max="90" value="${state.maxDays}"></label>
       <div class="row">${button('Start an empty club', 'start-empty')}${button('Load the sample club', 'start-sample')}</div>`),
     read(form) {
-      const travelMin = Math.round(Number(form.get('travel')));
-      if (!(travelMin >= 0 && travelMin <= 240)) return 'Use 0 to 240 minutes.';
-      return { ...state, name: val(form, 'name') || 'My band club', travelMin };
+      const maxDays = Math.round(Number(form.get('max')));
+      if (!(maxDays >= 1 && maxDays <= 90)) return 'Use 1 to 90 days.';
+      return { ...state, name: val(form, 'name') || 'My club', maxDays };
     },
   };
 }
 
-/** The plan as a chat message, because that is where the club already talks. */
-export function asMessage(state, review, now) {
-  const lines = [`${state.name}: who brings what`];
-  for (const s of [...state.sessions].filter((x) => !x.packed).sort((a, b) => toMin(a.start) - toMin(b.start))) {
-    const slots = review.plan.slots.filter((x) => x.session === s);
-    if (!slots.length) continue;
-    lines.push('', `${s.title}, ${fmtDay(s.start)}, ${fmtTime(s.start)}, ${s.place}`);
-    for (const x of slots) {
-      const stops = stopsFor(state, review.plan, x, now);
-      lines.push(stops ? `• ${stops.gear.name}: ${x.players.join(', then ')}` : `• MISSING ${x.type.toLowerCase()} for ${x.players.join(', then ')}`);
-    }
-  }
+/** The state of the club as a chat message, because that is where the club already talks. */
+export function asMessage(state, now) {
+  const nameOf = (id) => state.items.find((i) => i.id === id)?.name;
+  const lines = [`${state.name}, ${fmtWhen(now)}`];
+  const part = (title, rows) => rows.length && lines.push('', title, ...rows.map((r) => '• ' + r));
+  const byStart = (a, b) => toMin(a.start) - toMin(b.start);
+  part('Out now', state.bookings.filter((b) => b.status === 'out').map((b) => `${stillOut(b).map(nameOf).join(', ')}: ${b.who}, ${isLate(b, now) ? 'LATE, was due' : 'until'} ${fmtWhen(b.end)}`));
+  part('Coming up', state.bookings.filter((b) => b.status === 'approved' && toMin(b.end) > toMin(now)).sort(byStart).map((b) =>
+    `${linesText(b.lines)}: ${b.who}, ${fmtWhen(b.start)} to ${dayOf(b.start) === dayOf(b.end) ? fmtTime(b.end) : fmtWhen(b.end)}`));
+  part('Waiting for an answer', state.bookings.filter((b) => b.status === 'asked' && toMin(b.end) > toMin(now)).sort(byStart).map((b) => `${linesText(b.lines)}: ${b.who}, ${fmtWhen(b.start)}`));
   return lines.join('\n');
 }
 
-function share(state, now, { link, review }) {
+function share(state, now, { link }) {
   return {
     markup: html`<form method="dialog">
-      <h2 id="dialog-title">Share the plan</h2>
+      <h2 id="dialog-title">Share who has what</h2>
       ${link
         ? html`<label>Link to a read-only copy <input id="share-link" readonly value="${link}"></label>
-          <p class="note">The whole plan is inside the link, so nothing is uploaded. Anyone who has the link can read the names in it. Send a new link after you change something.</p>
+          <p class="note">Everything is inside the link, so nothing is uploaded. Anyone who has the link can read the names in it. Send a new link after something changes.</p>
           <div class="row">${button('Copy link', 'copy-field', { from: 'share-link' }, 'main')}</div>`
         : html`<p class="note">Links work once the app is on its own web address. The message below works anywhere.</p>`}
-      <label>Message for the group chat <textarea id="share-text" rows="9" readonly>${asMessage(state, review, now)}</textarea></label>
+      <label>Message for the group chat <textarea id="share-text" rows="9" readonly>${asMessage(state, now)}</textarea></label>
       <div class="row foot">${button('Copy message', 'copy-field', { from: 'share-text' }, link ? '' : 'main')}${button('Close', 'close-dialog')}</div>
     </form>`,
     read: () => state,
@@ -195,13 +184,12 @@ const copyByHand = (state, now, { text }) => ({
 });
 
 export const DIALOGS = {
-  'edit-session': editSession, 'edit-song': editSong, 'edit-gear': editGear,
-  'edit-hold': editHold, 'edit-club': editClub, share, 'copy-by-hand': copyByHand,
+  'edit-item': editItem, 'edit-booking': editBooking, 'hand-out': handOut, 'take-back': takeBackForm,
+  'edit-club': editClub, share, 'copy-by-hand': copyByHand,
 };
 
 export const sharedNote = (state) => html`
-  <p class="banner"><span>This is a read-only copy of ${state.name}'s plan.</span> ${button('Make it my own', 'adopt')}</p>`;
+  <p class="banner"><span>This is a read-only copy of ${state.name}.</span> ${button('Make it my own', 'adopt')}</p>`;
 
 export const sampleNote = () => html`
   <p class="banner"><span>You are looking at a sample club. The names are made up, and you can change anything.</span> ${button('Start my own', 'start-empty')}</p>`;
-

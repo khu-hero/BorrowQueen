@@ -1,17 +1,18 @@
 // Ties the pieces together: state in, markup out, clicks back into new state.
 
 import { html } from './html.js';
-import { localNow, dayOf } from './time.js';
+import { addMin, dayOf, fmtWhen, localNow, toMin } from './time.js';
 import { review as reviewOf } from './issues.js';
-import { fixesFor } from './fixes.js';
-import { createStore, load, pack, unpack } from './store.js';
+import { fixesFor, patchBooking } from './fixes.js';
+import { freeCount, stillOut } from './planner.js';
+import { KEY, createStore, load, newId, pack, unpack } from './store.js';
 import { emptyClub, sampleClub } from './sample.js';
 import { board } from './views/board.js';
-import { gear, mylist, rehearsals, songs } from './views/lists.js';
-import { DIALOGS, partRow, sampleNote, sharedNote } from './views/dialogs.js';
+import { badWindow, borrow, desk, items, mine } from './views/pages.js';
+import { DIALOGS, sampleNote, sharedNote } from './views/dialogs.js';
 import { button } from './views/parts.js';
 
-const PAGES = { board: ['Board', board], rehearsals: ['Rehearsals', rehearsals], mylist: ['My list', mylist], songs: ['Songs', songs], gear: ['Gear', gear] };
+const PAGES = { board: ['Board', board], borrow: ['Borrow', borrow], desk: ['Desk', desk], loans: ['My loans', mine], items: ['Items', items] };
 const $ = (id) => document.getElementById(id);
 
 let storage = null;
@@ -25,6 +26,10 @@ const start = async () => {
   const store = createStore(shared || load(storage) || sampleClub(localNow()), readonly ? null : storage);
   let editing = null;
 
+  // The request someone is putting together on the Borrow page.
+  const tomorrow = addMin(dayOf(localNow()) + 'T10:00', 1440);
+  const draft = { start: tomorrow, end: addMin(tomorrow, 480), counts: {}, who: '', purpose: '' };
+
   const pageName = () => (PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'board');
 
   function render() {
@@ -33,7 +38,7 @@ const start = async () => {
     const page = pageName();
     const focus = document.activeElement?.id;
     const scroll = $('board-scroll')?.scrollLeft || 0;
-    const view = { state, now, readonly, person, review: reviewOf(state, now) };
+    const view = { state, now, readonly, person, draft, review: reviewOf(state, now) };
 
     $('nav').innerHTML = html`${Object.entries(PAGES).map(([key, [label]]) => html`<a href="#${key}" ${key === page && html`aria-current="page"`}>${label}</a>`)}`;
     $('tools').innerHTML = readonly ? '' : html`
@@ -73,23 +78,32 @@ const start = async () => {
     }
   }
 
-  /** Anything that pointed at a removed row goes with it. */
-  function without(state, list, id) {
-    const next = { ...state, [list]: state[list].filter((x) => x.id !== id) };
-    if (list === 'gear') {
-      next.holds = state.holds.filter((h) => h.gearId !== id);
-      next.loans = state.loans.filter((l) => l.gearId !== id);
+  /** The Borrow form, checked again against what is free right now. */
+  function sendRequest(form) {
+    const { state } = store;
+    const now = localNow();
+    const problem = badWindow(state, now, draft);
+    const lines = Object.entries(draft.counts).filter(([, n]) => n > 0).map(([kind, count]) => ({ kind, count }));
+    const over = lines.find((l) => freeCount(state, now, l.kind, draft.start, draft.end) < l.count);
+    const error = problem || (!lines.length && 'Choose at least one thing.') || (!draft.who.trim() && 'Add your name.') ||
+      (over && `There is not enough ${over.kind.toLowerCase()} free at that time any more.`);
+    if (error) {
+      form.querySelector('.error').textContent = error;
+      return;
     }
-    if (list === 'sessions') next.loans = state.loans.filter((l) => l.sessionId !== id);
-    if (list === 'songs') next.sessions = state.sessions.map((s) => ({ ...s, songIds: s.songIds.filter((x) => x !== id) }));
-    return next;
+    person = draft.who.trim();
+    const booking = { id: newId('b'), who: person, purpose: draft.purpose.trim(), start: draft.start, end: draft.end, lines, status: 'asked', given: [], back: [] };
+    draft.counts = {};
+    draft.purpose = '';
+    commit({ ...state, bookings: [...state.bookings, booking] }, 'Request sent to the desk');
+    location.hash = 'loans';
   }
 
   const actions = {
     undo() { store.undo(); toast('Undone'); },
     'close-dialog': () => $('dialog').close(),
-    'apply-fix'({ session, i }) {
-      const fix = fixesFor(store.state, session, localNow())[Number(i)];
+    'apply-fix'({ booking, i }) {
+      const fix = fixesFor(store.state, booking, localNow())[Number(i)];
       if (fix) commit(fix.next, `${fix.closes} ${fix.closes === 1 ? 'gap' : 'gaps'} closed`);
     },
     'show-fix'({ id }) {
@@ -97,31 +111,48 @@ const start = async () => {
       el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       el?.focus({ preventScroll: true });
     },
-    'copy-fix'({ session, i }) {
-      const fix = fixesFor(store.state, session, localNow())[Number(i)];
+    'copy-fix'({ booking, i }) {
+      const fix = fixesFor(store.state, booking, localNow())[Number(i)];
       if (fix) copy(fix.message);
     },
-    'hold-back'({ id }) {
+    'copy-reminder'({ id }) {
       const { state } = store;
-      commit({ ...state, holds: state.holds.map((h) => (h.id === id ? { ...h, returned: true } : h)) }, 'Marked as back');
+      const b = state.bookings.find((x) => x.id === id);
+      const names = stillOut(b).map((x) => state.items.find((i) => i.id === x)?.name).join(' and ');
+      copy(`Hi ${b.who}, ${names} was due back ${fmtWhen(b.end)}. When can you bring it back?`);
     },
-    'check-in': ({ session, gear: id }) => check(session, id, true),
-    'edit-session': (d) => open('edit-session', d),
-    'edit-song': (d) => open('edit-song', d),
-    'edit-gear': (d) => open('edit-gear', d),
-    'edit-hold': (d) => open('edit-hold', d),
+    'bring-home'({ id }) {
+      const { state } = store;
+      commit({ ...state, items: state.items.map((i) => (i.id === id ? { ...i, place: i.home } : i)) }, 'Back at home');
+    },
+    'use-time'({ start }) {
+      const length = toMin(draft.end) - toMin(draft.start);
+      draft.start = start;
+      draft.end = addMin(start, length);
+      render();
+    },
+    step({ kind, by }) {
+      const free = freeCount(store.state, localNow(), kind, draft.start, draft.end);
+      draft.counts[kind] = Math.max(0, Math.min(free, (draft.counts[kind] || 0) + Number(by)));
+      render();
+    },
+    approve: ({ id }) => commit(patchBooking(store.state, id, { status: 'approved' }), 'Approved'),
+    decline: ({ id }) => commit(patchBooking(store.state, id, { status: 'declined' }), 'Declined'),
+    cancel: ({ id }) => commit({ ...store.state, bookings: store.state.bookings.filter((b) => b.id !== id) }, 'Cancelled'),
+    'edit-item': (d) => open('edit-item', d),
+    'edit-booking': (d) => open('edit-booking', d),
+    'hand-out': (d) => open('hand-out', d),
+    'take-back': (d) => open('take-back', d),
     'edit-club': () => open('edit-club'),
-    remove({ list, id }) { $('dialog').close(); commit(without(store.state, list, id), 'Deleted'); },
-    'add-part'() {
-      $('parts').insertAdjacentHTML('beforeend', partRow());
-      $('parts').lastElementChild.querySelector('input').focus();
+    remove({ list, id }) {
+      $('dialog').close();
+      commit({ ...store.state, [list]: store.state[list].filter((x) => x.id !== id) }, 'Deleted');
     },
-    'remove-part': (_, el) => el.closest('.part').remove(),
     async share() {
       // A page inside another page, or a local file, has no address to send.
       const hosted = window.top === window && location.protocol.startsWith('http');
       const link = hosted ? `${location.href.split('#')[0]}#plan=${await pack(store.state)}` : '';
-      open('share', { link, review: reviewOf(store.state, localNow()) });
+      open('share', { link });
     },
     'copy-field'({ from }) { copy($(from).value); },
     'start-empty'() { $('dialog').close(); commit(emptyClub(), 'Started an empty club'); location.hash = 'board'; },
@@ -133,18 +164,11 @@ const start = async () => {
         actions.adopt.sure = true;
         return toast('You already have a club in this browser. Press again to replace it.');
       }
-      try { storage.setItem('borrowqueen.club.v1', JSON.stringify(mine)); } catch { return toast('This browser cannot save a copy.'); }
+      try { storage.setItem(KEY, JSON.stringify(mine)); } catch { return toast('This browser cannot save a copy.'); }
       location.hash = 'board';
       location.reload();
     },
   };
-
-  function check(session, id, on) {
-    const { state } = store;
-    const items = { ...state.checks[session], [id]: on };
-    if (!on) delete items[id];
-    commit({ ...state, checks: { ...state.checks, [session]: items } }, on ? 'Checked in' : 'Not checked in');
-  }
 
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-do]');
@@ -153,9 +177,20 @@ const start = async () => {
     actions[name]?.(data, el);
   });
   document.addEventListener('change', (e) => {
-    const { check: session, gear: id } = e.target.dataset;
-    if (session) check(session, id, e.target.checked);
+    if ('window' in e.target.dataset) {
+      draft.start = `${$('w-start-day').value}T${$('w-start-time').value}`;
+      draft.end = `${$('w-end-day').value}T${$('w-end-time').value}`;
+      render();
+    }
     if ('person' in e.target.dataset) { person = e.target.value; render(); }
+  });
+  document.addEventListener('input', (e) => {
+    if (e.target.form?.id === 'ask' && e.target.name in draft) draft[e.target.name] = e.target.value;
+  });
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'ask') return;
+    e.preventDefault();
+    sendRequest(e.target);
   });
   $('dialog').addEventListener('submit', (e) => {
     e.preventDefault();
