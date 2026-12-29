@@ -69,7 +69,7 @@ test('handovers on one day name the next person', () => {
   assert.equal(stopsFor(state, plan, slot, NOW).to, 'Hand it to Noor for Second Floor practice at 7:30 PM, Practice Room B');
   const noor = listFor(state, plan, 'noor', NOW).find((x) => x.slot.session.id === 's6');
   assert.equal(noor.from, 'Get it from Jo after Late Returns practice');
-  assert.equal(noor.to, 'Return it to Club room');
+  assert.equal(noor.to, 'Return it to the club room');
 });
 
 test('an owner is asked by name and gets the item back', () => {

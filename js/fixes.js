@@ -85,7 +85,7 @@ export function fixesFor(state, sessionId, now, limit = 3) {
           size: 0,
           title: `Get ${gear.name} back from ${hold.who}`,
           confirm: 'It is back',
-          message: `Hi ${hold.who}, ${gear.name} was due back ${fmtWhen(hold.end)}. Could you bring it to ${gear.home || 'the club room'} before ${fmtWhen(session.start)}? ${slot.players.join(' and ')} need it for ${session.title}.`,
+          message: `Hi ${hold.who}, ${gear.name} was due back ${fmtWhen(hold.end)}. Could you bring it back before ${fmtWhen(session.start)}? ${slot.players.join(' and ')} need it for ${session.title}.`,
           next: change(state, 'holds', hold.id, { returned: true }),
         });
       }

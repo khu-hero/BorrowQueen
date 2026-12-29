@@ -25,7 +25,7 @@ export function stopsFor(state, p, slot, now) {
   const after = today(uses[i + 1]) ? uses[i + 1] : null;
   const first = slot.players[0];
   const last = slot.players.at(-1);
-  const home = gear.home || 'the club room';
+  const home = !gear.home || /^club room$/i.test(gear.home) ? 'the club room' : gear.home;
   const holder = holdAt(state, gear, slot.session.start, now);
   const keeper = holdAt(state, gear, slot.session.end, now);
 
@@ -35,7 +35,7 @@ export function stopsFor(state, p, slot, now) {
     from = same(giver, first) ? `Keep it from ${before.session.title}` : `Get it from ${giver} after ${before.session.title}`;
   } else if (holder) from = same(holder.who, first) ? 'You already have it' : `${holder.who} brings it`;
   else if (gear.owner) from = same(gear.owner, first) ? 'Bring your own' : `Get it from ${gear.owner}`;
-  else from = `Pick it up at ${home}`;
+  else from = `Pick it up from ${home}`;
 
   let to;
   if (after) {
