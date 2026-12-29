@@ -1,19 +1,20 @@
 # BorrowQueen
 
-BorrowQueen plans which instrument goes to which rehearsal, from the first practice to show night,
-and tells a student band club what is missing while there is still time to fix it.
+BorrowQueen is a lending desk for student clubs. See what is free, ask for it, and know who has what.
+When something comes back late or breaks, it shows which bookings that will hurt and offers fixes it
+has already tested.
 
 Made for Cosmo Hacks 2026, College+ division. Theme: Tech for Student & Community Life.
 
 ## Try it
 
-Open the app and a sample club is already loaded. There is no sign-up, and everything you type stays
-in your browser.
+A sample club is already loaded. There is no sign-up, and everything you type stays in your browser.
 
-1. The board shows five gaps before the Winter Showcase. Press a red strip to see its fixes.
-2. Press **It is back** on the late keyboard. The plan is worked out again.
-3. Move one rehearsal by 30 minutes, then another. The board reaches zero gaps.
-4. Open **My list** and choose a name to see what that person picks up and who has it next.
+1. The **Board** says two bookings will come up short. Camera 1 is late, and one tent is in repair.
+2. Press **Take it back** on the camera, then move the two bookings to the times it suggests. The
+   board changes to "Every booking is covered".
+3. Open **Borrow**, choose a time and a few things, and send a request.
+4. Open **Desk** to approve it, hand it out and take it back. Say where each item was left.
 
 To run it yourself you need Node 20.11 or newer and nothing else:
 
@@ -26,36 +27,34 @@ There are no dependencies and there is no build step, so any static host can ser
 
 ## Why
 
-I play in a student band club. In the week before a show we lend out instruments 10 to 20 times.
-Bookings happen in a group chat, where nobody can see at a glance who has what. A spreadsheet did not
-help the people who borrow, because they could not see it. Things come back late, or get left
-somewhere. We have booked a rehearsal and then had no instrument in the room, so we had to ask an
-older member to lend their own.
+Club things are usually borrowed through a group chat, where nobody can see at a glance who has what.
+A spreadsheet helps the person who runs it, but the people who borrow cannot see it. Things come back
+late, or get left somewhere. I have run into this with shared instruments: right before a show they
+were borrowed 10 to 20 times in a week, booking times were hard to work out, and sometimes the
+instrument was not there when practice started.
 
 ## How it works
 
-You enter four things: instruments, songs with who plays what, rehearsals with their songs, and the
-show. Nobody books an instrument by hand. The app works out what each session needs and who brings it.
+**You book a kind, not an item.** Someone asks for two tents, not for Tent 1 and Tent 3. The app
+decides which ones when they are handed out. So a late or broken tent hurts nobody while another one
+is free.
 
-**Needs.** Songs are played one after another, so a session needs as many guitars as its busiest
-song. Two guitarists in different songs share one.
+**The plan.** For each kind, the planner goes through the bookings by start time and tries every way
+to cover the next one. Two half-finished plans whose items come back at the same times have the same
+future, so it keeps only the cheaper one. This is the idea behind the Viterbi decoder. A gap costs the
+most, and an approved booking counts as ten requests.
 
-**The plan.** For each type of instrument, the planner walks through the calendar in order and tries
-every way to fill the next slot. Two half-finished plans that leave every item in the same hands have
-the same future, so it keeps only the cheaper one. This is the idea behind the Viterbi decoder.
-The cost puts gaps first (one on show night counts as ten), then favours from people who own their
-instrument, then handovers.
+**Late items.** Nobody knows when a late item will return, so the plan stops counting on it. The board
+then shows, days ahead, which bookings will be short.
 
-**Fixes.** For each gap the app tries real changes: ask an owner, get a late item back, or move a
-rehearsal by up to four hours or three days. It applies each one to a copy, plans everything again,
-and offers it only if gaps close and nobody ends up in two places at once.
+**Fixes.** For each short booking the app tries real changes: get an item back, move the booking, or
+lend fewer. It applies each one to a copy, plans everything again, and offers it only if gaps close.
 
 | File | What it does |
 | --- | --- |
-| `js/planner.js` | Needs, rules, and the search |
-| `js/issues.js` | Gaps and their reasons, late returns, lost items, double bookings |
+| `js/planner.js` | The rules, the search, and what is free at a given time |
+| `js/issues.js` | Short bookings and their reasons, late loans, items left elsewhere |
 | `js/fixes.js` | Tries changes and keeps the ones that work |
-| `js/itinerary.js` | Turns the plan into pick-ups and handovers |
 | `js/store.js` | Saving, undo, and share links |
 | `js/views/` | The five screens and the forms |
 
@@ -64,23 +63,27 @@ The rules and the reasons behind them are in [docs/DESIGN.md](docs/DESIGN.md).
 ## How we know the plan is right
 
 `npm test` compares the planner with an exhaustive search on 400 random small clubs and gets the same
-cost every time. On 500 more it checks that no item is ever in two places at once. Very large clubs can exceed
-the search limit, and the board says so when that happens.
+cost every time. It also checks on random clubs that no item is ever lent to two people at once, and
+that whatever the app calls free can really be booked.
 
 ## Limits
 
-- A share link holds a read-only copy of the plan. It does not update by itself, so send a new one
-  after a change. Anyone with the link can read the names in it.
-- Each club lives in one browser. There is no live sync yet.
+- Each club lives in one browser. Requests do not travel between phones yet.
+- A share link holds a read-only copy. It does not update by itself, and anyone with the link can read
+  the names in it.
 
 ## Earlier work
 
-The idea grew out of BorrowKing, a private lending app that I made earlier with a teammate. It had item
-lending with QR codes, bookings and approvals before the event started. BorrowQueen was
-started from an empty folder, without copying code from it. Everything in this repository was written during the event: the planner, the fixes, the
-board, the personal list and the tests.
+BorrowQueen takes up the same idea as BorrowKing, a private lending app that I made earlier with a
+teammate. BorrowKing had item lending with QR codes, bookings and approvals before the event started.
+
+BorrowQueen was started from an empty folder during the event, without copying code or screens from it.
+Everything in this repository is new. The parts that go beyond the usual lending app are booking by
+kind, the planner that picks the items, the warning about bookings that will come up short, and the
+tested fixes. The commit history also shows a first version that planned instruments for a band.
 
 ## How AI was used
 
-The problem, the experience behind it and the direction are mine. The code, tests and texts in this
-first version were written by Claude (Anthropic) from that direction. The commits show it as their author.
+The problem, the experience behind it and the direction are mine, including the change from a band
+planner to a lending desk for any club. The code, tests and texts so far were written by Claude
+(Anthropic) from that direction. The commits show it as their author.
