@@ -228,3 +228,15 @@ test('a form filled in on an old club cannot lend an item twice', async () => {
   assert.ok(await until(() => one.state.bookings.length === two.state.bookings.length && one.state.bookings.filter((b) => stillOut(b).includes(item.id)).length === 1));
   await assert.rejects(async () => one.commit(hand(one.state.bookings.find((b) => stillOut(b).includes(item.id)).id)), /busy/);
 });
+
+test('a change still arrives when the socket opens but stays silent', async () => {
+  fake.setSilent(true);
+  const c = await club();
+  const desk = await c.enter(c.desk_key);
+  const phone = await openLive(server, { id: c.id, key: c.member_key }, {}, 40);
+  open.push(phone);
+  await new Promise((r) => setTimeout(r, 30));
+  await desk.commit((s) => ({ ...s, name: 'Heard anyway' }));
+  assert.ok(await until(() => phone.state.name === 'Heard anyway'));
+  fake.setSilent(false);
+});

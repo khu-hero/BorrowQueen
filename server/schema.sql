@@ -211,7 +211,7 @@ $$;
 revoke all on all functions in schema bq from public;
 revoke all on function public.bq_create(jsonb), public.bq_open(uuid, text), public.bq_save(uuid, text, integer, jsonb),
   public.bq_ask(uuid, text, integer, jsonb, text), public.bq_cancel(uuid, text, text, text),
-  public.bq_delete(uuid, text), public.bq_ping() from public;
+  public.bq_delete(uuid, text), public.bq_ping() from public, authenticated; -- nobody signs in here
 grant execute on function public.bq_create(jsonb), public.bq_open(uuid, text), public.bq_save(uuid, text, integer, jsonb),
   public.bq_ask(uuid, text, integer, jsonb, text), public.bq_cancel(uuid, text, text, text),
   public.bq_delete(uuid, text), public.bq_ping() to anon;

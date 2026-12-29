@@ -10,6 +10,8 @@ export async function startServer() {
   // What Supabase itself brings: the roles, and a way to send realtime messages.
   await db.exec(`
     create role anon;
+    create role authenticated;
+    alter default privileges in schema public grant execute on functions to anon, authenticated;
     create schema realtime;
     create function realtime.send(payload jsonb, event text, topic text, private boolean default true) returns void
     language sql as $$ select pg_notify('realtime', json_build_object('payload', payload, 'event', event, 'topic', topic, 'private', private)::text) $$;
@@ -18,8 +20,10 @@ export async function startServer() {
 
   const sockets = new Set();
   let down = false;
+  let silent = false; // the socket opens, but no message ever comes
   await db.listen('realtime', (text) => {
     const m = JSON.parse(text);
+    if (silent) return;
     for (const s of sockets) if (s.topic === `realtime:${m.topic}` && !m.private) {
       s.emit({ topic: s.topic, event: 'broadcast', payload: { type: 'broadcast', event: m.event, payload: m.payload } });
     }
@@ -72,6 +76,7 @@ export async function startServer() {
   return {
     db, asAnon, net: { fetch, WebSocket },
     setDown(v) { down = v; if (v) for (const s of [...sockets]) s.close(); },
+    setSilent(v) { silent = v; },
     dropSockets() { for (const s of [...sockets]) s.close(); },
     stop: () => db.close(),
   };

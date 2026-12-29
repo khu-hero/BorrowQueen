@@ -1,12 +1,12 @@
 // The online club: the same store as the local one, but shared between phones.
 //
 // Reads and writes go through a few database functions (server/schema.sql). A web socket only
-// says "something changed", and then the page reads the club again. If the socket is down,
-// the page asks every few seconds instead.
+// says "something changed", and then the page reads the club again. Until the first such message
+// arrives, and whenever the socket is down, the page also asks every few seconds.
 
 import { clean } from './store.js';
 
-const POLL_MS = 8000; // without a socket; with one, every eighth time, in case a message was lost
+const POLL_MS = 8000; // once messages are known to arrive, every eighth time, in case one is lost
 const HEARTBEAT_MS = 25000;
 const TRIES = 5;
 
@@ -103,7 +103,7 @@ const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) =
  * Open an online club. Resolves to a store, or throws "offline" or "refused".
  * `memory` keeps the tokens that let this phone take its own requests back.
  */
-export async function openLive(server, { id: given, key }, memory = {}) {
+export async function openLive(server, { id: given, key }, memory = {}, pollMs = POLL_MS) {
   const id = short(given); // one spelling, so that links, messages and saved clubs all match
   const first = await server.call('bq_open', { p_id: id, p_key: key });
   if (!first) throw new Error('refused');
@@ -111,7 +111,8 @@ export async function openLive(server, { id: given, key }, memory = {}) {
   let rev = first.rev;
   let state = clean(first.state);
   let online = true;
-  let listening = false;
+  let listening = false; // the socket is up
+  let heard = false; // and messages really come through it
   let before = null; // for undo: the club as it was before our last change
   const listeners = [];
   const tell = () => listeners.forEach((f) => f());
@@ -140,12 +141,12 @@ export async function openLive(server, { id: given, key }, memory = {}) {
   let gone = false;
   let closed = false;
 
-  const stop = server.watch(id, refresh, (up) => {
+  const stop = server.watch(id, (known) => { heard ||= known > 0; return refresh(known); }, (up) => {
     listening = up;
     if (!up && !closed) refresh(); // the socket went away: is the server still there?
   });
   let turn = 0;
-  const poll = setInterval(() => (!listening || ++turn % 8 === 0) && refresh(), POLL_MS);
+  const poll = setInterval(() => (!listening || !heard || ++turn % 8 === 0) && refresh(), pollMs);
   poll.unref?.();
 
   /** A call that changes something. If it cannot get through, the page says so at once. */
