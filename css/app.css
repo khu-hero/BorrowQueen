@@ -15,6 +15,7 @@ p { margin: 0; }
 a { color: inherit; }
 main { display: block; padding-bottom: 72px; outline: 0; }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+main:focus { outline: none; } /* it takes focus only so that a screen reader starts at the top */
 
 /* Header */
 .top { background: var(--yellow); }

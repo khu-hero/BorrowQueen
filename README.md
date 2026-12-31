@@ -8,6 +8,8 @@ Made for Cosmo Hacks 2026, College+ division. Theme: Tech for Student & Communit
 
 ## Try it
 
+Open **https://khu-hero.github.io/BorrowQueen/** on a phone or a computer.
+
 A sample club is already loaded. There is no sign-up, and everything you type stays in your browser
 until you choose to put a club online.
 
